@@ -9,7 +9,7 @@ import {codexImageRequestOptions} from '../../src/providers/image/dsh-codex.prov
 import {recoverCompleteText} from '../../src/host/services/layered-complete-text.js';
 
 test('painting never inherits acceptance from a composite-only or practical completion flag',()=>{
- const task={splitMode:'painting',completionPolicy:'practical',completeness:{complete:true,practicalAccepted:true,paintingAccepted:true},assemblyCheck:{complete:true,verified:true},paintabilityCheck:{verified:false}};
+ const task={splitMode:'painting',completionPolicy:'practical',completeness:{complete:true,practicalAccepted:true,paintingAccepted:true},assemblyCheck:{complete:true,verified:true},sourceFidelity:{verified:true},paintabilityCheck:{verified:false}};
  assert.equal(layeredDeliveryAccepted(task),false);task.paintabilityCheck.verified=true;assert.equal(layeredDeliveryAccepted(task),true);task.assemblyCheck.complete=false;assert.equal(layeredDeliveryAccepted(task),false);
 });
 

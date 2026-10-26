@@ -145,6 +145,7 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
     instruction+='\n对于graphic，明确graphicKind: flat（少量纯色图标/字标）、illustration（纹理绘画/装饰）、scene（连续风景）。只有flat才可按颜色提取；绘画/场景不能把同色地面、道路或天空当空白背景删掉。无文字图允许输出textPresence: absent；只有看过整图且确定无可读文字才填写，不能仅由OCR无结果推断。';
     if(body.splitMode==='painting')instruction+='\n本次要求人的绘画式分层，覆盖像素保留和硬切片规则：按实际景深与物件归属决定底稿、完整远景/中景、前景和装饰层，不按矩形或颜色把图剁碎。数量按实际编辑价值决定，通常少量语义完整的图层，不为凑数拆零件。相互遮挡的下层必须描述移走上层后应补绘的连续内容，记录hiddenContent；这些是推测重建，不是原稿信息。中央边框内的风景与边框、前景物件可分开；边框内的风景可以按边框裁出有意轮廓，但不能把叠在其上的麦穗/手部等物件挖成洞；照片中连续的地面道路要在遮挡处连贯补绘。独立边框只含边框自己的形状纹理，不含其内的风景；完整前景主体不含后方的场景和大块底色。风景中的自然细节可作为一个完整景深层，复杂互嵌物件允许有理由的组合。保留原位置和构图，普通文字仍独立。必须给出textPresence: absent|present|uncertain，按整图事实判断；没有文字不编造文字步骤。';
     if(body.splitMode==='painting')instruction+='\n绘画底稿可直接包含完整连续的环境与地面/道路，不必强行把同色纸张和田野抠开；优先一张完整不透明场景背景，而不是纸底加一张带洞的场景抠图。场景需沿独立边框裁切时，给场景paintOpaque:true和paintClipId:边框ID，先补成完整矩形绘画素材，再由程序按实际边框内轮廓裁切；边框不可再包含场景或归属其他图层的物件。同一物理叶片、手、麦粒只能归属一个图层。';
+    if(body.splitMode==='painting')instruction+='\n保留原貌是优先要求：只有被遮挡的不可见区域可以推测补画，原图可见部分必须保留原始造型、笔触、纹理、颜色和构图。不能把整层重新画成相似的新图。若无法兼顾独立性与还原度，应记录无法完成，不能只通过可编辑性就报告完成。';
     const prepared = await ctx.llm.prepareCall({ provider, model, maxTokens:body.structureOnly?16000:attempt?24000:14000,
       ...(body.structureOnly?{reasoningEffort:'low'}:body.reasoningEffort ? { reasoningEffort: String(body.reasoningEffort) } : {}) },signal);
     const assembler = new BlockAssembler();

@@ -19,6 +19,7 @@ async function fixture(t, generation) {
   t.after(() => rm(project, { recursive: true, force: true }));
   const generated = [];
   const pixel = async spec => {
+    if (spec.operation === 'compare-source-pixels') return {verified:true,maxError:0,meanError:0};
     if (spec.operation === 'source-visible-details') return {eligible:false};
     if (spec.operation === 'source-alpha-transfer') return {engine:'source-pixels-model-alpha'};
     if (spec.operation === 'text-colors') return {colors:[]};
@@ -588,12 +589,12 @@ test('detailed service persists an executable region plan and writes the actual 
  const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'needs_review',task.error);assert.equal(isolated,1);assert.equal(task.exports.length,0);assert.match(task.error,/下层被挖/);assert.match(f.generated[0].prompt,/合理补绘/);
  });
 
-test('painting records appearance approximations without repeat generation but still exports only after isolated QA',async t=>{
+test('painting rejects visible appearance changes even when isolated layers pass without repeating generation',async t=>{
  const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic',hiddenContent:'连续补全遮挡'}:e)});
  const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};
  f.overrides.readback=async()=>({complete:true,issues:[{id:'object',kind:'image',reason:'重建笔触略有差异',strategy:'regenerate-cutout'}]});f.overrides.paintability=async()=>({verified:true,issues:[],checked:2});
  const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);
- assert.equal(task.status,'ready',task.error);assert.equal(task.generationAttempts,2);assert.equal(task.completeness.complete,false);assert.equal(task.completeness.paintingAccepted,true);assert.equal(task.assemblyCheck.verified,false);assert.equal(task.exports.length,1);
+ assert.equal(task.status,'needs_review',task.error);assert.equal(task.generationAttempts,2);assert.equal(task.completeness.complete,false);assert.equal(task.completeness.paintingAccepted,false);assert.equal(task.assemblyCheck.verified,false);assert.equal(task.exports.length,0);
 });
 
 test('painting automatically repairs one bounded round of isolated holes within the remaining request budget',async t=>{
@@ -602,4 +603,18 @@ test('painting automatically repairs one bounded round of isolated holes within 
  f.overrides.readback=async()=>({complete:true,issues:[]});let inspections=0;f.overrides.paintability=async()=>++inspections===1?{verified:false,issues:[{id:'object',reason:'下层留有遮挡轮廓空洞'}]}:{verified:true,issues:[]};
  const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:3});const task=await service.settled(a);
  assert.equal(task.status,'ready',task.error);assert.equal(task.generationAttempts,3);assert.equal(inspections,2);assert.equal(task.paintabilityRepairs.length,1);assert.match(f.generated[2].prompt,/遮挡轮廓空洞/);assert.equal(task.exports.length,1);
+});
+
+test('painting fails fast when its raster composite changes the source, before model QA or exports',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic'}:e)});const base=f.overrides.pixel;
+ f.overrides.pixel=async spec=>{if(spec.operation==='compare-source-pixels')return{verified:false,maxError:180,meanError:25};if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};
+ f.overrides.readback=async()=>{assert.fail('source mismatch must stop before paid verification');};f.overrides.paintability=async()=>{assert.fail('isolated QA cannot override source mismatch');};
+ const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:4});const task=await service.settled(a);
+ assert.equal(task.status,'needs_review');assert.equal(task.generationAttempts,2);assert.equal(task.sourceFidelity.verified,false);assert.equal(task.completeness.paintingAccepted,false);assert.equal(task.exports.length,0);assert.ok(task.previewUrl);assert.match(task.error,/原图不一致/);
+});
+
+test('old painting ready flags without source fidelity are invalidated on reload without generation',async t=>{
+ const f=await fixture(t),before=await f.service.get(f.body),file=join(before.outputDirectory,'task.json'),stored=JSON.parse(await readFile(file,'utf8'));
+ Object.assign(stored,{splitMode:'painting',status:'ready',completeness:{complete:false,paintingAccepted:true},paintabilityCheck:{verified:true},assemblyCheck:{complete:true,verified:false}});delete stored.sourceFidelity;await writeFile(file,JSON.stringify(stored));
+ const service=createLayeredImageService(f.h,f.overrides),task=await service.get(f.body);assert.equal(task.status,'needs_review');assert.equal(task.completeness.paintingAccepted,false);assert.match(task.error,/原貌/);assert.equal(f.generated.length,0);
 });
