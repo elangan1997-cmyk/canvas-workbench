@@ -373,3 +373,65 @@ with tempfile.TemporaryDirectory() as tmp:
 print('PASS: source word preserved, confirmed live price has its own transparent opening')
 `],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(r.status,0,r.stdout+r.stderr);
 });
+
+ test('registered model alpha never recenters the artwork and source transfer preserves original RGB',t=>{
+ const python=process.env.DSH_TEST_PYTHON||join(homedir(),'.dsh/canvas-workbench/psd-runtime',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const script=`
+import sys,tempfile
+from pathlib import Path
+sys.path.insert(0,'scripts')
+from PIL import Image,ImageDraw
+from layered_image import run
+with tempfile.TemporaryDirectory() as temp:
+ r=Path(temp);source=r/'source.png';raw=r/'raw.png';out=r/'out.png'
+ Image.new('RGBA',(200,300),(101,77,22,255)).save(source)
+ im=Image.new('RGBA',(400,600));ImageDraw.Draw(im).rectangle((40,360,119,459),fill=(250,1,1,255));im.save(raw)
+ result=run({'operation':'normalize','input':str(raw),'output':str(out),'width':200,'height':300,'request_frame':'canvas','element':{'x':10,'y':10,'width':50,'height':50}})
+ assert result['framing']=='source-canvas-frame';assert Image.open(out).getpixel((40,200))[3]==255;assert Image.open(out).getpixel((30,30))[3]==0
+ run({'operation':'source-alpha-transfer','source':str(source),'input':str(out),'output':str(out)})
+ im=Image.open(out);assert im.getpixel((40,200))==(101,77,22,255);assert im.getpixel((30,30))[3]==0
+ print('PASS: original registration and source RGB')
+`;const result=spawnSync(python,['-c',script],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(result.status,0,result.stdout+result.stderr);
+ });
+
+ test('small visible-source gaps become bounded transparent detail layers; major omissions are never hidden by an original cover',t=>{
+ const python=process.env.DSH_TEST_PYTHON||join(homedir(),'.dsh/canvas-workbench/psd-runtime',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const script=`
+import sys,tempfile
+from pathlib import Path
+sys.path.insert(0,'scripts')
+from PIL import Image,ImageDraw
+from layered_image import run
+with tempfile.TemporaryDirectory() as temp:
+ r=Path(temp);source=r/'s.png';preview=r/'p.png'
+ im=Image.new('RGBA',(100,100),(190,150,100,255));ImageDraw.Draw(im).rectangle((40,10,45,30),fill='white');im.save(source)
+ bg=Image.new('RGBA',im.size,(190,150,100,255));bg.save(preview)
+ detail=run({'operation':'source-visible-details','source':str(source),'input':str(preview),'directory':str(r/'details')});assert detail['eligible'];assert detail['changedFraction']<.06
+ for row in detail['layers']:bg.alpha_composite(Image.open(row['file']))
+ bg.save(preview);assert run({'operation':'compare-source-pixels','source':str(source),'input':str(preview)})['verified']
+ im=Image.new('RGBA',(100,100),'white');im.save(source)
+ rejected=run({'operation':'source-visible-details','source':str(source),'input':str(preview),'directory':str(r/'other')});assert not rejected['eligible'];assert rejected['layers']==[]
+ print('PASS: small source gaps repaired; major omissions rejected')
+`;const result=spawnSync(python,['-c',script],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(result.status,0,result.stdout+result.stderr);
+ });
+
+ test('painting scene clips to the frame interior and rejects transparent holes under an occluder',t=>{
+ const python=process.env.DSH_TEST_PYTHON||join(homedir(),'.dsh/canvas-workbench/psd-runtime',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const script=`
+import sys,tempfile
+from pathlib import Path
+sys.path.insert(0,'scripts')
+from PIL import Image,ImageDraw
+from layered_image import run
+with tempfile.TemporaryDirectory() as temp:
+ r=Path(temp);frame=r/'f.png';scene=r/'s.png';out=r/'o.png'
+ im=Image.new('RGBA',(100,140));ImageDraw.Draw(im).ellipse((10,10,90,130),outline='white',width=7);im.save(frame)
+ Image.new('RGBA',(100,140),(20,80,40,255)).save(scene)
+ result=run({'operation':'clip-paint-scene','input':str(scene),'frame':str(frame),'output':str(out)});assert result['hasTransparency'];im=Image.open(out);assert im.getpixel((50,70))[3]==255 and im.getpixel((0,0))[3]==0
+ broken=Image.new('RGBA',(100,140),(20,80,40,255));ImageDraw.Draw(broken).rectangle((40,60,60,90),fill=(0,0,0,0));broken.save(scene)
+ try:run({'operation':'clip-paint-scene','input':str(scene),'frame':str(frame),'output':str(out)})
+ except ValueError as e:assert '补满' in str(e)
+ else:raise AssertionError('occluder-shaped holes cannot pass')
+ print('PASS: actual frame clipping and continuous underpainting')
+`;const result=spawnSync(python,['-c',script],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(result.status,0,result.stdout+result.stderr);
+ });

@@ -1,7 +1,7 @@
 /** Executable region routing adapted from the LSF workflow. Acceptance policy
  * remains separate: a file that opens is not proof of faithful reconstruction. */
 export function layeredModeOptions(mode){
- if(!['detailed','practical','preserve'].includes(mode))throw new Error('拆分方式无效');
+ if(!['detailed','painting','practical','preserve'].includes(mode))throw new Error('拆分方式无效');
  return {reconstruction:mode==='preserve'?'preserve':'complete',completionPolicy:mode==='practical'?'practical':'strict'};
 }
 
@@ -31,7 +31,7 @@ export function buildLayerProductionPlan(elements,width,height){
   if(method==='photo-panel')notes.push('矩形照片保留原场景；独立商品不能仅因外接框为矩形就归为照片');
   if(method==='source-group')notes.push('原图组合例外，不声称内部元素独立或普通文字全部可编辑');
   return{id:e.id,name:e.name,method,anchor:{x:e.x,y:e.y,width:e.width,height:e.height},frontOf:e.frontOf||[],occludedBy:e.occludedBy||[],z:e.z,
-   reason:e.classificationReason||e.sourceGlyphReason||e.description||'按已识别的元素类型分流',checks:notes};
+   hiddenContent:e.hiddenContent||'',reason:e.classificationReason||e.sourceGlyphReason||e.description||'按已识别的元素类型分流',checks:notes};
  });
  return{elements:result,plan:{version:1,width,height,relations,entries,counts:Object.fromEntries([...new Set(entries.map(e=>e.method))].map(m=>[m,entries.filter(e=>e.method===m).length]))}};
 }

@@ -23,7 +23,7 @@ export function automationToolSpec(service, getContext) {
       formats: { type: 'array', items: { type: 'string', enum: ['psd', 'ai', 'svg'] } },
       editable_text: { type: 'boolean', description: '拆层时默认true，识别普通文字为可编辑文字层' },
       reconstruction: { type: 'string', enum: ['preserve','complete'], description: '用户要求完整拆分时使用complete：可辨认普通文字转可编辑文字，独立主体透明PNG，形状与背景分开；原文确实无法确认的微字独立保留透明字形并明确标记不可编辑，不能编造文案。未通过分层及视觉核验不能报告完成。preserve偏向保留原像素。' },
-      split_mode: { type: 'string', enum: ['detailed','practical','preserve'], description: 'detailed精细拆分：先逐区域决定文字/形状/透明主体/照片/背景的制作路径，核对遮挡关系并独立验收；推荐新建拆层任务使用。practical允许复杂区域原图组合兜底；preserve优先原像素。显式指定会同步设置reconstruction及completion_policy。' },
+      split_mode: { type: 'string', enum: ['detailed','painting','practical','preserve'], description: 'painting绘画分层：补全遮挡区域并检查独立图层，不是原图切片。detailed精细拆分：先逐区域决定文字/形状/透明主体/照片/背景的制作路径，核对遮挡关系并独立验收；推荐新建拆层任务使用。practical允许复杂区域原图组合兜底；preserve优先原像素。显式指定会同步设置reconstruction及completion_policy。' },
       completion_policy: { type: 'string', enum: ['strict','practical'], description: '用户明确接受复杂设计约90%实用拆分时选practical：主要文字与产品可编辑，细小装饰/微字可保留原图分组；不等同于测得90%准确率。默认strict。' },
       enhance_source: { type: 'boolean', description: '先用工作台图像模型生成高清识别母版，原图仍为核对依据；实际像素不足时自动分区重建并复用完成分区，计入max_image_requests。' },
       preprocessing_job_id: { type: 'string', description: '可复用已完成edit_image高清任务的结果；必须与当前原图哈希匹配，避免再次购买同一整图重建。' },

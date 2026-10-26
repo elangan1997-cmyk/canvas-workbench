@@ -129,6 +129,8 @@ node tests/integration/verify-layered-adobe.mjs <task.json> <独立证据目录>
 
 聊天工具传 `split_mode:"detailed"`，HTTP 传 `splitMode:"detailed"`；会映射到 `reconstruction:"complete"` 和 `completionPolicy:"strict"`。`practical` 映射到完整重建加实用验收；`preserve` 优先原像素。新字段优先于同时传入的旧模式字段。未传新字段的旧 API 调用保持原默认值。
 
+`split_mode:"painting"` / `splitMode:"painting"` 为绘画分层：按本图实际景深与物件归属规划少量完整层，补绘被上层遮挡的内容。背景可为完整环境底稿；独立场景可用 `paintOpaque:true, paintClipId:"边框层ID"`，从完整返回素材按真实边框内部裁切。隐藏内容是模型推测，不是恢复原设计源稿。保留生成素材的 RGB 和 Alpha，不用原图像素覆盖补画。位置和笔触的近似单独记录；必须通过独立层的内容归属与遮挡连续性检查，`completeness.paintingAccepted` 和 `paintabilityCheck.verified` 同时通过才可交付。最多自动修复一轮、两层，遵守 `max_image_requests`，未知请求不会自动重发。后台批处理与画布入口使用同一服务与验收规则。
+
 精细路径参考 [lsf-image-to-layered-psd](https://github.com/leishifu666/lsf-image-to-layered-psd/blob/553dba937004eed77609db0bf04242630f325fde/SKILL.md) 的区域分流、原图定位、逐元素提取、遮挡排序与保存后验收；使用当前 DSH 聊天模型及图像引擎执行，没有引入原项目的依赖或收费入口。普通文字、可证实的原生纯色形状、透明商品（含用户要求保留的接触阴影）、真正有边界的照片和独立背景分别处理。字体仍沿用用户接受的近似替代策略，未增加字体安装或逐项确认门槛；未实现的渐变/文字特效不能宣称为原生可编辑效果。
 
 每个精细任务保存 `production-plan.json`；GET task 返回 `productionPlan`，画布可展开“区域制作方案”。计划包含原图锚点、制作路径、理由、检查项及 `frontOf`/`occludedBy` 关系。依赖图用于真实图层排序；循环、未知引用、背景置顶在生成前拒绝，模型结构阶段可有限修正一次。用户明确关闭已知图层不会阻断其他图层。普通文字不会仅因简单描边/阴影就默认合并为整张图片；包装文字仍随商品。

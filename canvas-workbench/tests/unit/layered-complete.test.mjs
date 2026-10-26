@@ -3,10 +3,15 @@ import assert from 'node:assert/strict';
 import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {completeLayerPlan,completeLayerAudit,deduplicateCompleteText,reuseCompleteMaterials} from '../../src/host/services/layered-complete-policy.js';
+import {completeLayerPlan,completeLayerAudit,deduplicateCompleteText,reuseCompleteMaterials,layeredDeliveryAccepted} from '../../src/host/services/layered-complete-policy.js';
 import {prepareLayerSourceHd} from '../../src/host/services/layered-source-hd.js';
 import {codexImageRequestOptions} from '../../src/providers/image/dsh-codex.provider.js';
 import {recoverCompleteText} from '../../src/host/services/layered-complete-text.js';
+
+test('painting never inherits acceptance from a composite-only or practical completion flag',()=>{
+ const task={splitMode:'painting',completionPolicy:'practical',completeness:{complete:true,practicalAccepted:true,paintingAccepted:true},assemblyCheck:{complete:true,verified:true},paintabilityCheck:{verified:false}};
+ assert.equal(layeredDeliveryAccepted(task),false);task.paintabilityCheck.verified=true;assert.equal(layeredDeliveryAccepted(task),true);task.assemblyCheck.complete=false;assert.equal(layeredDeliveryAccepted(task),false);
+});
 
 test('complete policy separates product/text without matting rectangular photo panels, and audit rejects flattened text',()=>{
  const rows=completeLayerPlan([{id:'b',type:'background',enabled:true},{id:'p',type:'image',visualKind:'product',sourceRegion:true,enabled:true},

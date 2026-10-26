@@ -19,6 +19,8 @@ async function fixture(t, generation) {
   t.after(() => rm(project, { recursive: true, force: true }));
   const generated = [];
   const pixel = async spec => {
+    if (spec.operation === 'source-visible-details') return {eligible:false};
+    if (spec.operation === 'source-alpha-transfer') return {engine:'source-pixels-model-alpha'};
     if (spec.operation === 'text-colors') return {colors:[]};
     if (spec.operation === 'matte-quality') return {accepted:true};
     if (spec.operation === 'text-material-ownership') return {candidates:[]};
@@ -475,7 +477,7 @@ test('direct export cannot bypass the complete reconstruction audit with cached 
  await s.run({id:a.id,autoExportFormat:'psd'});let task=await s.settled(a);assert.equal(task.status,'ready');
  const file=join(task.outputDirectory,'task.json'),stored=JSON.parse(await readFile(file,'utf8'));stored.reconstruction='complete';delete stored.completeness;await writeFile(file,JSON.stringify(stored));
  const current=createLayeredImageService(f.h,f.overrides);await current.export({id:a.id,format:'psd'});task=await current.settled(a);
- assert.equal(task.status,'failed');assert.match(task.error,/完整拆分尚未通过/);assert.equal(task.completeness.complete,false);assert.deepEqual(task.completeness.rasterText,['t']);assert.equal(task.exports.length,1,'only the old partial export remains in history');
+ assert.equal(task.status,'needs_review');assert.match(task.error,/图层与预览已保存/);assert.equal(task.completeness.complete,false);assert.deepEqual(task.completeness.rasterText,['t']);assert.equal(task.exports.length,1,'only the old partial export remains in history');
 });
 
 test('complete visual readback can add and render a genuinely missing text layer outside the original IR',async t=>{
@@ -564,3 +566,40 @@ test('detailed service persists an executable region plan and writes the actual 
  assert.equal(task.status,'ready',task.error);assert.ok(checks>0);assert.equal(task.assemblyCheck.verified,true);assert.equal(task.completeness.complete,true);assert.equal(task.exports.length,1);
  const psd=readPsd(await readFile(task.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.equal(psd.children.length,2);
  });
+
+ test('illustrations bypass color matting and request a fixed canvas without treating size agreement as mask registration',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic',graphicKind:'scene'}:e)});
+ const base=f.overrides.pixel;let transfers=0;f.overrides.pixel=async spec=>{assert.notEqual(spec.operation,'graphic-cutout','landscape cannot be reduced to a color palette');if(spec.operation==='source-alpha-transfer')transfers++;return base(spec);};
+ f.overrides.readback=async()=>({complete:true,issues:[]});const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);await service.run({id:a.id,engine:'dsh-codex',maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'ready',task.error);assert.equal(transfers,0);assert.equal(f.generated[0].settingsOverride.dshCodexSize,'512x512');assert.equal(task.elements.find(e=>e.type==='image').extractionEngine,'model-reconstruction');
+ });
+ test('unrepairable visual differences keep a preview and stop after one complete inspection instead of repeating identical checks',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements()});let checks=0;f.overrides.readback=async()=>{checks++;return{complete:false,incompleteRegions:[{id:'r',error:'未定位的景物'}],issues:[]};};const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);await service.run({id:a.id,maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'needs_review');assert.equal(checks,1);assert.ok(task.previewUrl);assert.match(task.error,/未定位的景物/);assert.doesNotMatch(task.error,/rasterText/);
+ });
+
+ test('a saved false cutout flag and an omitted flag reuse the same returned asset without buying another image',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements()});f.overrides.readback=async()=>({complete:true,issues:[]});const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);await service.run({id:a.id,maxImageRequests:2});let task=await service.settled(a);assert.equal(task.status,'ready');
+ const path=join(task.outputDirectory,'task.json'),stored=JSON.parse(await readFile(path,'utf8'));stored.elements.find(e=>e.type==='image').forceModelCutout=false;await writeFile(path,JSON.stringify(stored));const before=f.generated.length;
+ const current=createLayeredImageService(f.h,f.overrides);await current.run({id:a.id,maxImageRequests:2});task=await current.settled(a);assert.equal(task.status,'ready',task.error);assert.equal(f.generated.length,before);
+ });
+
+ test('painting reconstruction retains model RGB and requires isolated-layer inspection even when the composite passes',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic',hiddenContent:'连续补全被前景挡住的风景'}:e)});
+ const base=f.overrides.pixel;f.overrides.pixel=async spec=>{assert.notEqual(spec.operation,'source-alpha-transfer','hidden content must retain reconstructed pixels');assert.notEqual(spec.operation,'preserve-canvas-margin','source negative space must not erase reconstructed hidden scenery');if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};f.overrides.readback=async()=>({complete:true,issues:[]});let isolated=0;f.overrides.paintability=async()=>{isolated++;return {verified:false,issues:[{id:'object',reason:'下层被挖成了前景的洞'}]};};
+ const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'needs_review',task.error);assert.equal(isolated,1);assert.equal(task.exports.length,0);assert.match(task.error,/下层被挖/);assert.match(f.generated[0].prompt,/合理补绘/);
+ });
+
+test('painting records appearance approximations without repeat generation but still exports only after isolated QA',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic',hiddenContent:'连续补全遮挡'}:e)});
+ const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};
+ f.overrides.readback=async()=>({complete:true,issues:[{id:'object',kind:'image',reason:'重建笔触略有差异',strategy:'regenerate-cutout'}]});f.overrides.paintability=async()=>({verified:true,issues:[],checked:2});
+ const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);
+ assert.equal(task.status,'ready',task.error);assert.equal(task.generationAttempts,2);assert.equal(task.completeness.complete,false);assert.equal(task.completeness.paintingAccepted,true);assert.equal(task.assemblyCheck.verified,false);assert.equal(task.exports.length,1);
+});
+
+test('painting automatically repairs one bounded round of isolated holes within the remaining request budget',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic'}:e)});
+ const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};
+ f.overrides.readback=async()=>({complete:true,issues:[]});let inspections=0;f.overrides.paintability=async()=>++inspections===1?{verified:false,issues:[{id:'object',reason:'下层留有遮挡轮廓空洞'}]}:{verified:true,issues:[]};
+ const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:3});const task=await service.settled(a);
+ assert.equal(task.status,'ready',task.error);assert.equal(task.generationAttempts,3);assert.equal(inspections,2);assert.equal(task.paintabilityRepairs.length,1);assert.match(f.generated[2].prompt,/遮挡轮廓空洞/);assert.equal(task.exports.length,1);
+});

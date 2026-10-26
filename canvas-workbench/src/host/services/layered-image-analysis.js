@@ -62,6 +62,7 @@ export async function analyzeLayeredDocument(ctx,uploaded,body,width,height,sign
   const regionPlan=runtime.fixedLayout?{elements:runtime.fixedLayout,warnings:[]}:await checkpoint('image-regions');
   if(regionPlan)sourceLayout={...sourceLayout,elements:regionPlan.elements,warnings:[...sourceLayout.warnings,...regionPlan.warnings]};
   else if(runtime.refineImages){await progress('正在核对独立主体的完整边界，保留已生成的高清素材…');const refined=await runtime.refineImages(sourceLayout.elements,signal);await retain('image-regions',refined);sourceLayout={...sourceLayout,elements:refined.elements,warnings:[...sourceLayout.warnings,...refined.warnings]};}
+  if(body.splitMode==='painting'&&layout.textPresence==='absent')return {...sourceLayout,textPresence:'absent',analysisStrategy:'whole',analysisCalls:manifest.calls,warnings:[...(sourceLayout.warnings||[]),'模型确认无可读文字，跳过文字分区；绘画遮挡由独立图层阶段补全']};
   const images=sourceLayout.elements.filter(e=>e.type==='image'&&e.enabled!==false);
   const regions=layerAnalysisRegions(width,height),blocks=[],warnings=[...(layout.warnings||[])];let cursor=0;
   const tile=async region=>{

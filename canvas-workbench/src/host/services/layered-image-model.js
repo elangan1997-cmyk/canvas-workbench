@@ -30,10 +30,15 @@ export function normalizeLayerElements(raw, width, height, { normalized = false 
         ...(Number.isFinite(b.textFit.leading)&&b.textFit.leading>0&&b.textFit.leading<10000?{leading:b.textFit.leading}:{}) } : undefined;
     return { id, type, name: String(b.name || (type === 'background' ? '完整背景' : '图层 ' + (index + 1))).slice(0, 120),
       description: String(b.description || '').slice(0, 1600),
+      ...(b.paintOpaque===true?{paintOpaque:true}:{}),
+      ...(typeof b.paintClipId==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(b.paintClipId)?{paintClipId:b.paintClipId}:{}),
+      ...(b.hiddenContent?{hiddenContent:String(b.hiddenContent).slice(0,900)}:{}),
+      ...(b.paintRepairFeedback?{paintRepairFeedback:String(b.paintRepairFeedback).slice(0,1200)}:{}),
       ...(b.role === 'decoration' || b.role === 'subject' ? { role: b.role } : {}),
       ...(['photo','cutout'].includes(b.extractionMode) || ['product','photo-panel','screenshot'].includes(b.visualKind) ? {
         extractionMode: b.modeLocked ? b.extractionMode : b.visualKind === 'product' ? 'cutout' : ['photo-panel','screenshot'].includes(b.visualKind) ? 'photo' : b.extractionMode } : {}),
       ...(['product','photo-panel','screenshot','graphic'].includes(b.visualKind) ? { visualKind:b.visualKind } : {}),
+      ...(['flat','illustration','scene'].includes(b.graphicKind)?{graphicKind:b.graphicKind}:{}),
       ...Object.fromEntries(['frontOf','occludedBy'].filter(k=>Array.isArray(b[k])).map(k=>[k,[...new Set(b[k].filter(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(id)))].slice(0,40)])),
       ...(b.classificationReason ? { classificationReason:String(b.classificationReason).slice(0,700) } : {}),
       ...(b.framingEvidence ? { framingEvidence:String(b.framingEvidence).slice(0,500) } : {}),
@@ -137,6 +142,9 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
     if(body.localOnly)instruction+='\n本任务禁止生图，必须保留原始照片、插图、宣传主视觉的实际像素。识别准确矩形范围供本地裁切，商品组合仍记录product但描述需含完整可见背景和阴影；不要提出重绘、补造商品或重新设计。普通排版文字仍独立。';
     if(body.splitMode==='detailed')instruction+='\n精细拆分流程：先判断每个区域的制作路径，再建立元素清单。普通字即使带简单描边、阴影、斜体也优先text，不能仅因有装饰就整体转image；description同时记录描边/阴影等效果，现有导出器不支持的效果明确记录近似，不能静默省略；真正无法以现有原生文字复现的字标才单独graphic并说明原因。边框、标签底形、线条分开；原生solid shape只表达可证实的单色闭合形状，渐变/纹理需记录实际色彩和方向，当前不支持的原生效果标成独立图像并说明近似，不假装原生渐变。照片面板须有真实边界证据，连续场景中的商品与背景分离。遮挡不能按类别或生成先后排序：有明确遮挡时给元素添加frontOf:[被它遮住的元素id]或occludedBy:[遮住它的元素id]，只引用本轮清单中真实参与输出的id，不给普通文字或尚未识别的id编造关联。交错遮挡拆成共享sourceCompositeId的前后子层，各自定位真实位置，禁止形成循环。坐标框贴合可见内容及用户要求保留的阴影。每张图独立判断，禁止固化菜单品名、价格、块数或上次任务布局。';
     if(body.splitMode==='detailed')instruction+='\n无文字插画也必须按可编辑视觉结构决策，不能默认整幅插画只有一个主体加背景。识别独立前景、装饰外框、框内场景、远景与底稿；只在原图存在可辨认结构且拆开有编辑价值时分层，不按颜色碎拆笔触，不预设数量。轮廓框内的连续风景可保留为一个场景图层，外框与前景若有独立可见轮廓应分别规划；边界不清或交织无法可靠拆分的部分允许组合，但必须在classificationReason说明合并依据和内部未独立的内容。每层描述准确原位置、遮挡补全和透明边缘；不能将应独立的主体同时残留在背景中。';
+    instruction+='\n对于graphic，明确graphicKind: flat（少量纯色图标/字标）、illustration（纹理绘画/装饰）、scene（连续风景）。只有flat才可按颜色提取；绘画/场景不能把同色地面、道路或天空当空白背景删掉。无文字图允许输出textPresence: absent；只有看过整图且确定无可读文字才填写，不能仅由OCR无结果推断。';
+    if(body.splitMode==='painting')instruction+='\n本次要求人的绘画式分层，覆盖像素保留和硬切片规则：按实际景深与物件归属决定底稿、完整远景/中景、前景和装饰层，不按矩形或颜色把图剁碎。数量按实际编辑价值决定，通常少量语义完整的图层，不为凑数拆零件。相互遮挡的下层必须描述移走上层后应补绘的连续内容，记录hiddenContent；这些是推测重建，不是原稿信息。中央边框内的风景与边框、前景物件可分开；边框内的风景可以按边框裁出有意轮廓，但不能把叠在其上的麦穗/手部等物件挖成洞；照片中连续的地面道路要在遮挡处连贯补绘。独立边框只含边框自己的形状纹理，不含其内的风景；完整前景主体不含后方的场景和大块底色。风景中的自然细节可作为一个完整景深层，复杂互嵌物件允许有理由的组合。保留原位置和构图，普通文字仍独立。必须给出textPresence: absent|present|uncertain，按整图事实判断；没有文字不编造文字步骤。';
+    if(body.splitMode==='painting')instruction+='\n绘画底稿可直接包含完整连续的环境与地面/道路，不必强行把同色纸张和田野抠开；优先一张完整不透明场景背景，而不是纸底加一张带洞的场景抠图。场景需沿独立边框裁切时，给场景paintOpaque:true和paintClipId:边框ID，先补成完整矩形绘画素材，再由程序按实际边框内轮廓裁切；边框不可再包含场景或归属其他图层的物件。同一物理叶片、手、麦粒只能归属一个图层。';
     const prepared = await ctx.llm.prepareCall({ provider, model, maxTokens:body.structureOnly?16000:attempt?24000:14000,
       ...(body.structureOnly?{reasoningEffort:'low'}:body.reasoningEffort ? { reasoningEffort: String(body.reasoningEffort) } : {}) },signal);
     const assembler = new BlockAssembler();
@@ -159,8 +167,8 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
       if (invalid.length) throw new Error(invalid.map(e => e.name + ' 缺少有效 ' + e.geometryIssues.join('/')).join('；'));
       const undecided = elements.filter(e => e.type === 'image' && (!e.visualKind || !e.classificationReason || (e.visualKind === 'photo-panel' && !e.framingEvidence)));
       if (undecided.length) throw new Error('这些图层缺少商品/照片面板的语义决策或照片边界证据：'+undecided.map(e=>e.name).join('、'));
-      if(body.splitMode==='detailed')elements=buildLayerProductionPlan(elements,width,height).elements;
-      return { elements, semanticPolicyVersion:2, rawAnalysis: attempts, analysisAttempts: attempts.length,
+      if(['detailed','painting'].includes(body.splitMode))elements=buildLayerProductionPlan(elements,width,height).elements;
+      return { elements,textPresence:['absent','present','uncertain'].includes(parsed.textPresence)?parsed.textPresence:'uncertain', semanticPolicyVersion:2, rawAnalysis: attempts, analysisAttempts: attempts.length,
         warnings: [...(attempt ? ['模型首次返回的结构或尺寸异常，已自动重新分析一次并通过字段检查'] : []), ...(Array.isArray(parsed.warnings) ? parsed.warnings : [])].slice(0, 30).map(x => String(x).slice(0, 600)) };
     } catch (error) { lastError = error; }
   }

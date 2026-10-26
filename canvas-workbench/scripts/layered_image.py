@@ -160,7 +160,14 @@ def normalize(spec):
     # before measuring, then uniformly contain the whole asset in the source ROI.
     # Keep alpha>=4 soft edges; discard only almost invisible stray pixels.
     fit = valid and not spec.get('preserve_placement') and (not canvas_matches or transparent)
-    if valid and element.get('forceModelCutout') and not canvas_matches and not spec.get('preserve_placement') and abs(math.log((im.width/im.height)/(w/h)))<=.08:
+    if spec.get('request_frame')=='canvas':
+        if not canvas_matches:raise ValueError('图像未遵守请求的原画布比例，原始返回已保存；未按透明边界居中')
+        if im.size!=(width,height):im=im.resize((width,height),Image.Resampling.LANCZOS)
+        framing='source-canvas-frame'
+    elif spec.get('request_frame')=='source-crop' and valid:
+        if abs(math.log((im.width/im.height)/(w/h)))>.025:raise ValueError('绘画层返回未保持来源区域画幅，已保留原始素材')
+        tile=im.resize((round(w),round(h)),Image.Resampling.LANCZOS);im=Image.new('RGBA',(width,height));im.paste(tile,(round(x),round(y)));framing='source-crop-frame'
+    elif valid and element.get('forceModelCutout') and not canvas_matches and not spec.get('preserve_placement') and abs(math.log((im.width/im.height)/(w/h)))<=.08:
         mismatch=abs(math.log((im.width/im.height)/(w/h)))
         if mismatch>.08:raise ValueError('独立提取没有保持来源裁图比例，已保留原始返回，未拉伸或按透明边界居中')
         resized=im.resize((round(w),round(h)),Image.Resampling.LANCZOS);im=Image.new('RGBA',(width,height));im.paste(resized,(round(x),round(y)))
@@ -421,6 +428,54 @@ def run(spec):
         if im.size!=(w,h):raise ValueError('本地抠图改变了素材尺寸，未强行拉伸')
         if not info(im)['hasTransparency']:raise ValueError('本地抠图未产生有效透明区域')
         out=Image.new('RGBA',(int(spec['width']),int(spec['height'])));out.paste(im,(int(e['x']),int(e['y'])));exclude_owned_regions(out,e,spec.get('elements',[]));save(out,spec['output']);return info(out)
+    if op == 'clip-paint-scene':
+        import numpy as np
+        scene=load(spec['input']);frame=load(spec['frame'])
+        if scene.size!=frame.size:raise ValueError('绘画场景与边框画布不一致')
+        wall=frame.getchannel('A').point(lambda v:255 if v>=32 else 0).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+        flood=wall.copy();ImageDraw.floodfill(flood,(0,0),128,thresh=0)
+        holes=flood.point(lambda v:255 if v==0 else 0)
+        if not holes.getbbox() or sum(holes.histogram()[1:])<scene.width*scene.height*.01:raise ValueError('边框未形成可靠内部区域，未用矩形代替真实轮廓')
+        bounds=frame.getchannel('A').getbbox();selected=None;best=0;pending=holes.copy()
+        for fy in [.5,.35,.65]:
+            for fx in [.5,.35,.65]:
+                point=(round(bounds[0]+(bounds[2]-bounds[0])*fx),round(bounds[1]+(bounds[3]-bounds[1])*fy))
+                if pending.getpixel(point)!=255:continue
+                marked=pending.copy();ImageDraw.floodfill(marked,point,128,thresh=0);component=marked.point(lambda v:255 if v==128 else 0);area=sum(component.histogram()[1:]);pending=ImageChops.subtract(pending,component)
+                if area>best:best=area;selected=component
+        if selected is None:raise ValueError('边框内部区域无法定位')
+        mask=selected.filter(ImageFilter.MaxFilter(5));a=np.asarray(scene.getchannel('A'));m=np.asarray(mask)>0
+        if np.any(a[m]<250):raise ValueError('边框下方场景尚未补满，不能把透明洞当作绘画底层')
+        scene.putalpha(mask);save(scene,spec['output']);return {'engine':'paint-frame-clipping','interiorPixels':int(m.sum()),**info(scene)}
+    if op == 'source-visible-details':
+        import numpy as np
+        source=load(spec['source']);preview=load(spec['input'])
+        if source.size!=preview.size:raise ValueError('原图细节核对尺寸不一致')
+        a=np.asarray(source.convert('RGB')).astype('int16');b=np.asarray(preview.convert('RGB')).astype('int16')
+        delta=np.max(np.abs(a-b),axis=2);threshold=2;mask=delta>threshold;fraction=float(mask.mean())
+        report={'eligible':fraction<=.06,'changedFraction':fraction,'threshold':threshold,'meanError':float(np.abs(a-b).mean()),'maxError':int(delta.max()),'layers':[]}
+        # This is a small visible-pixel repair, never an entire original-image
+        # cover. Large semantic omissions must still go through reconstruction.
+        if not report['eligible']:return report
+        root=Path(spec['directory']);root.mkdir(parents=True,exist_ok=True)
+        for row in range(2):
+            for col in range(2):
+                x0,x1=col*source.width//2,(col+1)*source.width//2;y0,y1=row*source.height//2,(row+1)*source.height//2
+                region=Image.new('L',source.size);part=Image.fromarray((mask[y0:y1,x0:x1]*255).astype('uint8')).filter(ImageFilter.MaxFilter(3));region.paste(part,(x0,y0))
+                bounds=region.getbbox()
+                if not bounds:continue
+                out=source.copy();out.putalpha(region);file=root/('source-detail-'+str(row)+'-'+str(col)+'.png');save(out,file)
+                report['layers'].append({'id':'source-detail-'+str(row)+'-'+str(col),'file':str(file),'x':bounds[0],'y':bounds[1],'width':bounds[2]-bounds[0],'height':bounds[3]-bounds[1]})
+        return report
+    if op == 'compare-source-pixels':
+        import numpy as np
+        a=np.asarray(load(spec['source']).convert('RGB')).astype('int16');b=np.asarray(load(spec['input']).convert('RGB')).astype('int16')
+        if a.shape!=b.shape:raise ValueError('核对画布尺寸不同')
+        delta=np.abs(a-b);return {'verified':int(delta.max())<=2,'maxError':int(delta.max()),'meanError':float(delta.mean())}
+    if op == 'source-alpha-transfer':
+        source=load(spec['source']);candidate=load(spec['input'])
+        if source.size!=candidate.size:raise ValueError('模型蒙版与原图未对齐，未替换原图像素')
+        source.putalpha(candidate.getchannel('A'));save(source,spec['output']);return {'engine':'source-pixels-model-alpha',**info(source)}
     if op == 'graphic-cutout':
         source=load(spec['input']);e=spec['element'];colors=e.get('foregroundColors',[])
         if not colors:return {'eligible':False}
@@ -489,7 +544,6 @@ def run(spec):
         save(tile,spec['highOutput']);placed=Image.new('RGBA',source.size);placed.paste(tile.resize((w,h),Image.Resampling.LANCZOS),(x,y));save(placed,spec['output'])
         return {**info(placed),'highResolutionPixels':list(size)}
     if op == 'verify-source-regions':
-        from PIL import ImageChops
         source=load(spec['source']);preview=load(spec['input'])
         if source.size!=preview.size:raise ValueError('核验画布尺寸不同')
         exact=[]

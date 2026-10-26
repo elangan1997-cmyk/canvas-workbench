@@ -78,6 +78,7 @@ export function deduplicateCompleteText(elements){
 /** Practical delivery is an explicit user choice, not a measured quality score.
  * Strict completion remains false; actual local assets must still be prepared. */
 export function layeredDeliveryAccepted(task){
+ if(task.splitMode==='painting')return task.paintabilityCheck?.verified===true&&task.assemblyCheck?.complete!==false&&(task.completeness?.paintingAccepted===true||task.completeness?.complete===true&&task.assemblyCheck?.verified===true);
  return task.completeness?.complete===true&&task.assemblyCheck?.verified===true||task.completionPolicy==='practical'&&task.completeness?.practicalAccepted===true;
 }
 

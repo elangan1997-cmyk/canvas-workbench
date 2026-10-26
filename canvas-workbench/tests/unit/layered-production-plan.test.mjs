@@ -20,7 +20,7 @@ test('crossing occlusion and nonexistent owners stop before extraction rather th
  const c=base();c[0].frontOf=['cup'];assert.throws(()=>buildLayerProductionPlan(c,400,300),/背景/);
 });
 test('mode selection is explicit and normalized relations survive a task roundtrip; unconstrained order stays stable',()=>{
- assert.deepEqual(layeredModeOptions('detailed'),{reconstruction:'complete',completionPolicy:'strict'});assert.equal(layeredModeOptions('practical').completionPolicy,'practical');assert.equal(layeredModeOptions('preserve').reconstruction,'preserve');assert.throws(()=>layeredModeOptions('other'),/无效/);
+ assert.deepEqual(layeredModeOptions('detailed'),{reconstruction:'complete',completionPolicy:'strict'});assert.equal(layeredModeOptions('painting').completionPolicy,'strict');assert.equal(layeredModeOptions('practical').completionPolicy,'practical');assert.equal(layeredModeOptions('preserve').reconstruction,'preserve');assert.throws(()=>layeredModeOptions('other'),/无效/);
  const normalized=normalizeLayerElements(base(),400,300);assert.deepEqual(normalized.find(e=>e.id==='cup').frontOf,['label']);
  const disabled=base();disabled[2].enabled=false;assert.doesNotThrow(()=>buildLayerProductionPlan(disabled,400,300),'explicitly omitting a known layer must not block remaining layers');
  const noRelations=base().map(e=>({...e,frontOf:[],occludedBy:[]}));assert.deepEqual(buildLayerProductionPlan(noRelations,400,300).elements.map(e=>e.z),noRelations.map(e=>e.z));
