@@ -75,7 +75,7 @@ export async function analyzeLayeredDocument(ctx,uploaded,body,width,height,sign
     const bytes=await readFile(path);let failure;
     for(let attempt=0;attempt<2;attempt++){
       try{
-        manifest.calls++;await progress('正在识别菜单文字分区 '+region.id+'；已保留 '+manifest.completed.length+' 个分区');
+        manifest.calls++;await progress('正在识别可见文字分区 '+region.id+'；已保留 '+manifest.completed.length+' 个分区');
         const result=await analyzeTextWithCurrentModel(ctx,{bytes,mime:'image/png'},
           {...body,compactText:true,coordinateSpace:'pixels',name:'图层文字 '+region.id,crops:[{x:0,y:0,width:crop.width,height:crop.height}]},false,AbortSignal.any([signal,AbortSignal.timeout(180000)]));
         const mapped=visionBlocks(result.value,crop.width,crop.height,'pixels').map(b=>({...b,x:b.x+x,y:b.y+y})).filter(b=>{

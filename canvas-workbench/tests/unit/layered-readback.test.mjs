@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {inspectLayerReadback,parseReadbackResult,layerReadbackTimeout} from '../../src/host/services/layered-image-readback.js';
@@ -47,3 +47,15 @@ test('unplanned images and shapes are retained; an unlocated issue cannot silent
 });
 
 test('dense complete verification has time for independent source regions instead of timing out the whole menu at four minutes',()=>{assert.equal(layerReadbackTimeout({width:100,height:100,reconstruction:'complete'}),240000);assert.equal(layerReadbackTimeout({width:2807,height:1992,reconstruction:'complete'}),900000);assert.equal(layerReadbackTimeout({width:2807,height:1992,reconstruction:'preserve'}),240000);});
+
+ test('actual readback request inspects source content beyond an empty IR and invalidates older inspection policy caches',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'readback-image-led-'));t.after(()=>rm(root,{recursive:true,force:true}));let calls=0;const requests=[];
+ const ctx={attachments:{saveImage:async({name})=>({id:name})},llm:{prepareCall:async()=>({config:{},stream:async function*(request){calls++;requests.push(request);yield{type:'text-delta',index:0,text:JSON.stringify({issues:[{id:'missing',kind:'missing-image',visualKind:'graphic',name:'独立前景',description:'原图存在的独立轮廓',x:5,y:5,width:20,height:30,reason:'装配后前景缺失'}]})};yield{type:'finish',reason:{kind:'stop'}};}})}};
+ const task={directory:root,source:'source',width:100,height:100,reconstruction:'complete',analysisModel:{provider:'ds',model:'current'},elements:[]},runtime={pixel:async spec=>writeFile(spec.output,spec.input)};
+ const first=await inspectLayerReadback(ctx,task,'preview',new AbortController().signal,runtime);assert.equal(first.issues[0].kind,'missing-image');assert.equal(first.complete,true);
+ assert.match(requests[0].system,/先观察图1实际包含什么/);assert.match(requests[0].system,/只有看见可读文字/);assert.match(requests[0].system,/清单漏识别/);assert.match(requests[0].system,/不能仅看预览宣布通过/);assert.equal(requests[0].messages[0].content.filter(c=>c.type==='image').length,2);
+ const {readdir}=await import('node:fs/promises');const checkpoints=(await readdir(join(root,'analysis','readback'))).filter(f=>f.endsWith('.json'));
+ for(const f of checkpoints){const file=join(root,'analysis','readback',f),cached=JSON.parse(await readFile(file,'utf8'));cached.signature='previous-policy-signature';await writeFile(file,JSON.stringify(cached));}
+ await inspectLayerReadback(ctx,task,'preview',new AbortController().signal,runtime);assert.equal(calls,2);
+ await inspectLayerReadback(ctx,task,'preview',new AbortController().signal,runtime);assert.equal(calls,2,'unchanged results still reuse the current image-led inspection');
+ });

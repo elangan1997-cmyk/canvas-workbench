@@ -121,7 +121,7 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
     + '仅有明确直边/分栏/卡片边界、作为版面中完整照片面板的场景图才是visualKind:"photo-panel"、extractionMode:"photo"，必须填写framingEvidence说明实际边界位置；截图用visualKind:"screenshot"。它们保留矩形内的环境、水体、仓壁，不按主体抠图。不要把真实照片拼版都改成透明主体。普通海报文字不属于照片内容，文字必须独立且每行只出现一次；原包装文字随商品保留。多行文字优先逐行给出准确原图位置，不能把两行合并在一行再叠加。'
     + '独立的圆角矩形、标签底框、色块必须作为type:"shape"输出，记录shapeKind:"roundedRect|rect"、fill:"#RRGGBB"、radius、textElementId（若是文字底框）；其z要在照片上、文字下，不得合并到整幅背景。'
     + '不要把一件产品的表面颜色或零件拆成独立物件，不要凭空新增。看不清的文字标注warnings，不要编造。不要声称识别出原字体。'
-    + '逐个判断图片素材清晰度：只有可辨认商品身份但有明显低分辨率/压缩模糊、适合独立高清重绘的image才标resolutionPolicy:"enhance"及qualityReason（可见依据）。清晰素材、品牌标识、含海报文字的整块宣传图默认保留原图，不靠重绘代替文字识别。普通菜单文案必须由文字阶段输出，不能为省事并入宣传图。重绘受实际允许额度约束且会对照原图核验。'
+    + '逐个判断图片素材清晰度：只有可辨认商品身份但有明显低分辨率/压缩模糊、适合独立高清重绘的image才标resolutionPolicy:"enhance"及qualityReason（可见依据）。清晰素材、品牌标识、含海报文字的整块宣传图默认保留原图，不靠重绘代替文字识别。普通排版文案必须由文字阶段输出，不能为省事并入宣传图。重绘受实际允许额度约束且会对照原图核验。'
     + '如果元素相互交错、不能用单一前后次序表达，在warnings说明并在description中明确区域，建议用户复核。';
   const message = createUserMessage({ source: Object.freeze({ kind: 'plugin:' + name }), content: [
     { type: 'text', text: '分析这张 ' + width + '×' + height + ' 图片，为可编辑分层文件建立原尺寸元素清单。' }, { type: 'image', attachment }
@@ -131,10 +131,10 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
     signal.throwIfAborted();
     let instruction = attempt ? system + '\n上一次结构或尺寸有错误：' + String(lastError?.message || lastError).slice(0, 1000)
       + '。重新检查原图，输出完整合法JSON；每个前景必须包含数值x,y,width,height，width和height均大于0。不得用缺失字段冒充整幅画布。' : system;
-    if(body.structureOnly)instruction+='\n本轮只规划大结构：只输出image/shape/background，最多24项；普通文字和价格会在下一阶段逐区识别，本轮严禁抄录它们。独立菜单小杯、插图与整块宣传海报可作为image；description每项不超过100字，分类依据不超过60字。把带装饰文字的完整宣传主视觉保留为图像，但不要把整张菜单作为一个image。';
-    if(body.reconstruction==='complete')instruction+='\n本任务是完整重建，覆盖上面的保守合并规则：严禁把含普通文字、商品和背景的宣传主视觉合并成image。大幅摄影中的产品/水果/手部组合提成透明主体，普通标题、正文、价格逐行独立；特殊书法/装饰字可作为单独透明graphic，必须说明准确文字且紧贴字形，不含周围商品/背景，并填foregroundColors列出字形/标识的实际前景色HEX（不含底色）。每个杯子独立；印在杯上的包装字随杯保留。全部线条、标签底框和色块独立shape；复杂渐变是背景，不得覆盖或合并其内部元素。背景描述仅包含底色/渐变/台面/环境，不含任何商品、文字或独立形状。只输出真实可见元素，尽量拆全。';
+    if(body.structureOnly)instruction+='\n本轮只规划大结构：只输出image/shape/background，最多24项；普通文字和价格会在下一阶段逐区识别，本轮严禁抄录它们。依据实际画面的独立主体、插图和照片面板规划image；description每项不超过100字，分类依据不超过60字。把带装饰文字的完整宣传主视觉保留为图像，但不要将整张含多种可编辑内容的图片作为一个image。';
+    if(body.reconstruction==='complete')instruction+='\n本任务是完整重建，覆盖上面的保守合并规则：严禁把含普通文字、商品和背景的宣传主视觉合并成image。大幅摄影中的产品/水果/手部组合提成透明主体，普通标题、正文、价格逐行独立；特殊书法/装饰字可作为单独透明graphic，必须说明准确文字且紧贴字形，不含周围商品/背景，并填foregroundColors列出字形/标识的实际前景色HEX（不含底色）。可独立移动且有完整轮廓的物件分别规划；物件上的印刷字随物件保留，交织组合按实际遮挡与可恢复程度决定是否合并。全部线条、标签底框和色块独立shape；复杂渐变是背景，不得覆盖或合并其内部元素。背景描述仅包含底色/渐变/台面/环境，不含任何商品、文字或独立形状。只输出真实可见元素，尽量拆全。';
     if(body.reconstruction==='complete'&&body.structureOnly)instruction+='本轮不输出任何手写字、艺术字、标题文字图像，它们由下一步文字识别统一拥有；只规划真实商品、环境、独立图形和形状，避免整组艺术字与逐字图层重复。';
-    if(body.localOnly)instruction+='\n本任务禁止生图，必须保留原始照片、插图、宣传主视觉的实际像素。识别准确矩形范围供本地裁切，商品组合仍记录product但描述需含完整可见背景和阴影；不要提出重绘、补造商品或重新设计。普通菜单文字仍独立。';
+    if(body.localOnly)instruction+='\n本任务禁止生图，必须保留原始照片、插图、宣传主视觉的实际像素。识别准确矩形范围供本地裁切，商品组合仍记录product但描述需含完整可见背景和阴影；不要提出重绘、补造商品或重新设计。普通排版文字仍独立。';
     if(body.splitMode==='detailed')instruction+='\n精细拆分流程：先判断每个区域的制作路径，再建立元素清单。普通字即使带简单描边、阴影、斜体也优先text，不能仅因有装饰就整体转image；description同时记录描边/阴影等效果，现有导出器不支持的效果明确记录近似，不能静默省略；真正无法以现有原生文字复现的字标才单独graphic并说明原因。边框、标签底形、线条分开；原生solid shape只表达可证实的单色闭合形状，渐变/纹理需记录实际色彩和方向，当前不支持的原生效果标成独立图像并说明近似，不假装原生渐变。照片面板须有真实边界证据，连续场景中的商品与背景分离。遮挡不能按类别或生成先后排序：有明确遮挡时给元素添加frontOf:[被它遮住的元素id]或occludedBy:[遮住它的元素id]，只引用本轮清单中真实参与输出的id，不给普通文字或尚未识别的id编造关联。交错遮挡拆成共享sourceCompositeId的前后子层，各自定位真实位置，禁止形成循环。坐标框贴合可见内容及用户要求保留的阴影。每张图独立判断，禁止固化菜单品名、价格、块数或上次任务布局。';
     if(body.splitMode==='detailed')instruction+='\n无文字插画也必须按可编辑视觉结构决策，不能默认整幅插画只有一个主体加背景。识别独立前景、装饰外框、框内场景、远景与底稿；只在原图存在可辨认结构且拆开有编辑价值时分层，不按颜色碎拆笔触，不预设数量。轮廓框内的连续风景可保留为一个场景图层，外框与前景若有独立可见轮廓应分别规划；边界不清或交织无法可靠拆分的部分允许组合，但必须在classificationReason说明合并依据和内部未独立的内容。每层描述准确原位置、遮挡补全和透明边缘；不能将应独立的主体同时残留在背景中。';
     const prepared = await ctx.llm.prepareCall({ provider, model, maxTokens:body.structureOnly?16000:attempt?24000:14000,

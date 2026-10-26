@@ -622,12 +622,12 @@ export function createLayeredImageService(h, overrides = {}) {
         }
         if(task.reconstruction!=='complete'&&order.some(e=>!e.nativeText&&overlapping.has(e.id)))await separateRasterText(true);
         let manifest = await recoverLocal(task, '图层装配', () => pixel({ operation: 'assemble', directory: task.directory, width: task.width, height: task.height, elements: enabled }, signal), signal);
-        const inspectAssembly=()=> (overrides.readback||inspectLayerReadback)(ctx,task,manifest.preview,AbortSignal.any([signal,AbortSignal.timeout(layerReadbackTimeout(task))]),{pixel,onProgress:async p=>{task.message='正在对照原图核对版式分区 '+p.completed+'/'+p.total+'，已检查 '+p.checked+' 个局部…';await save(task);}});
+        const inspectAssembly=()=> (overrides.readback||inspectLayerReadback)(ctx,task,manifest.preview,AbortSignal.any([signal,AbortSignal.timeout(layerReadbackTimeout(task))]),{pixel,onProgress:async p=>{task.message='正在对照原图核对图像分区 '+p.completed+'/'+p.total+'，已检查 '+p.checked+' 个局部…';await save(task);}});
         if(task.completionPolicy!=='practical'&&(task.analysisStrategy==='dense'||task.reconstruction==='complete')&&(overrides.readback||ctx.llm?.prepareCall)){
-          const signature=hash({readbackRevision:4,image:hash(await readFile(manifest.preview))});
+          const signature=hash({readbackRevision:5,image:hash(await readFile(manifest.preview))});
           if(task.assemblyCheck?.signature!==signature||task.assemblyCheck?.complete===false||task.assemblyCheck?.verified===false){
             for(let visualPass=0;visualPass<(task.reconstruction==='complete'?3:2);visualPass++){
-            task.stage='verification';task.message='正在对照原图检查装配后的文字、价格和版式…';await save(task);
+            task.stage='verification';task.message='正在根据原图内容检查拆层结果…';await save(task);
             try{
               const discardExactCopies=async input=>{
                 const checked=partitionReadbackTypography(task.elements,input,task.quality?.fontPolicy||'substitute');
@@ -725,7 +725,7 @@ export function createLayeredImageService(h, overrides = {}) {
                 finalSourceFallback=await restoreIssues(finalCheck.issues);
                 if(finalSourceFallback.length)finalCheck=await discardExactCopies(finalCheck);
               }
-              task.assemblyCheck={signature:hash({readbackRevision:4,image:hash(await readFile(manifest.preview))}),issues:checked.issues,repaired:[...new Set(repaired)],finalSourceFallback,remainingIssues:finalCheck.issues,exactSourceIds:finalCheck.exactSourceIds||[],typographyNotes:finalCheck.typographyNotes||[],complete:finalCheck.complete!==false,incompleteRegions:finalCheck.incompleteRegions||[],verified:finalCheck.complete!==false&&finalCheck.issues.length===0};
+              task.assemblyCheck={signature:hash({readbackRevision:5,image:hash(await readFile(manifest.preview))}),issues:checked.issues,repaired:[...new Set(repaired)],finalSourceFallback,remainingIssues:finalCheck.issues,exactSourceIds:finalCheck.exactSourceIds||[],typographyNotes:finalCheck.typographyNotes||[],complete:finalCheck.complete!==false,incompleteRegions:finalCheck.incompleteRegions||[],verified:finalCheck.complete!==false&&finalCheck.issues.length===0};
               if(finalCheck.typographyNotes?.length)task.warnings.push(finalCheck.typographyNotes.length+' 处替代字体/字重差异已记录；原文字区域与内容仍通过，保留可编辑文字');
               if(finalCheck.complete===false)task.warnings.push('装配核验有未完成分区，已保留成功分区与说明；可原任务继续');
               if(finalCheck.issues.length)task.warnings.push('装配对照仍有 '+finalCheck.issues.length+' 项视觉差异，详情已保留在任务记录中');
@@ -806,7 +806,7 @@ export function createLayeredImageService(h, overrides = {}) {
 
   async function refreshCompleteSourceText(task,signal){
     if(task.reconstruction!=='complete'||task.textTruthVersion===4||task.analysisStrategy!=='dense'||!task.analysisSource||!ctx.llm?.prepareCall)return;
-    task.stage='analysis';task.message='正在从原图重新核对全部菜单文字；已生成的高清素材和背景保留';await save(task);
+    task.stage='analysis';task.message='正在从原图重新核对全部可见文字；已生成的高清素材和背景保留';await save(task);
     const previous=task.elements,body={...task.analysisModel,reconstruction:'complete',localOnly:task.localOnly===true};
     const fixedLayout=task.elements.filter(e=>e.type!=='text'&&!e.typographyKind);
     const result=await analyze(ctx,{bytes:await readFile(task.analysisSource),mime:'image/png'},body,task.width,task.height,signal,{
