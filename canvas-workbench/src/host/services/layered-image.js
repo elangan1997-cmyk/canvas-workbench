@@ -623,7 +623,7 @@ export function createLayeredImageService(h, overrides = {}) {
         if(task.reconstruction!=='complete'&&order.some(e=>!e.nativeText&&overlapping.has(e.id)))await separateRasterText(true);
         let manifest = await recoverLocal(task, '图层装配', () => pixel({ operation: 'assemble', directory: task.directory, width: task.width, height: task.height, elements: enabled }, signal), signal);
         const inspectAssembly=()=> (overrides.readback||inspectLayerReadback)(ctx,task,manifest.preview,AbortSignal.any([signal,AbortSignal.timeout(layerReadbackTimeout(task))]),{pixel,onProgress:async p=>{task.message='正在对照原图核对版式分区 '+p.completed+'/'+p.total+'，已检查 '+p.checked+' 个局部…';await save(task);}});
-        if(task.completionPolicy!=='practical'&&task.analysisStrategy==='dense'&&(overrides.readback||ctx.llm?.prepareCall)){
+        if(task.completionPolicy!=='practical'&&(task.analysisStrategy==='dense'||task.reconstruction==='complete')&&(overrides.readback||ctx.llm?.prepareCall)){
           const signature=hash({readbackRevision:4,image:hash(await readFile(manifest.preview))});
           if(task.assemblyCheck?.signature!==signature||task.assemblyCheck?.complete===false||task.assemblyCheck?.verified===false){
             for(let visualPass=0;visualPass<(task.reconstruction==='complete'?3:2);visualPass++){

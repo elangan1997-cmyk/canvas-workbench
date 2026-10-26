@@ -555,3 +555,12 @@ test('detailed service persists an executable region plan and writes the actual 
  const plan=JSON.parse(await readFile(join(task.outputDirectory,'production-plan.json'),'utf8'));assert.equal(plan.entries.find(e=>e.id==='label').method,'native-text');
  const psd=readPsd(await readFile(task.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.equal(psd.children.at(-1).name,'产品');assert.ok(psd.children.some(e=>e.text?.text==='奶茶'));
 });
+
+ test('whole-image illustration detailed splitting executes readback and can export without dense text analysis',async t=>{
+ const f=await fixture(t);let checks=0;f.overrides.analyze=async()=>({analysisStrategy:'whole',elements:sampleElements()});
+ f.overrides.readback=async()=>{checks++;return{complete:true,issues:[]};};const service=createLayeredImageService(f.h,f.overrides);
+ const created=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false,maxImageRequests:2});await service.settled(created);
+ await service.run({id:created.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(created);
+ assert.equal(task.status,'ready',task.error);assert.ok(checks>0);assert.equal(task.assemblyCheck.verified,true);assert.equal(task.completeness.complete,true);assert.equal(task.exports.length,1);
+ const psd=readPsd(await readFile(task.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.equal(psd.children.length,2);
+ });
