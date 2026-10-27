@@ -88,7 +88,7 @@ export function createLayeredImageService(h, overrides = {}) {
     const task = JSON.parse(await readFile(join(dir, 'task.json'), 'utf8'));
     if (task.id !== id || task.directory !== dir || !isPathWithin(dir, task.source)) throw new Error('拆层任务记录损坏');
     for(const k of ['referenceSource','analysisSource','suppliedHdSource'])if(task[k]&&!isPathWithin(dir,task[k]))throw new Error('任务参考素材路径无效');
-    for (const e of task.elements || []) for (const k of ['file', 'rawFile', 'reusedRawFile', 'contentFile']) if (e[k] && !isPathWithin(dir, e[k])) throw new Error('任务素材路径无效');
+    for (const e of task.elements || []) for (const k of ['file', 'rawFile', 'reusedRawFile', 'contentFile','paintGeneratedFile']) if (e[k] && !isPathWithin(dir, e[k])) throw new Error('任务素材路径无效');
     for(const e of task.elements||[])if(e.requestState==='unknown'&&/\(HTTP (400|401|403|404|413|422|429)\)/.test(e.error||''))e.requestState='rejected';
     if(task.splitMode==='painting'&&task.status==='ready'&&!layeredDeliveryAccepted(task)){
       task.status='needs_review';task.stage='verification';task.error='旧绘画分层尚未通过原貌还原检查，不能仅凭图层独立而显示完成；已保留文件和素材。';task.message=task.error;
@@ -420,9 +420,26 @@ export function createLayeredImageService(h, overrides = {}) {
     }
   }
 
-  async function exportArtifact(task, kind, signal, openAfterExport = false) {
+  async function restoreGeneratedPainting(task,enabled){
+    for(const e of enabled)if(e.paintGeneratedFile){
+      if(!isPathWithin(task.directory,e.paintGeneratedFile)||!await exists(e.paintGeneratedFile))throw new Error('绘画原始处理素材缺失，不能复用原像素层作为模型返回');
+      e.file=e.paintGeneratedFile;delete e.paintGeneratedFile;
+    }
+  }
+
+  async function retainVisibleSource(task,enabled,signal){
+    if(enabled.some(e=>e.nativeText||!['image','background'].includes(e.type)))return;
+    const dir=join(task.directory,'assets','paint-source-owned');
+    const result=await pixel({operation:'painting-source-ownership',source:task.source,directory:dir,elements:enabled.map(e=>({id:e.id,type:e.type,z:e.z,input:e.file,paintClipId:e.paintClipId}))},signal);
+    for(const row of result.outputs||[]){const e=enabled.find(n=>n.id===row.id);if(!e||!isPathWithin(dir,row.file))throw new Error('原像素图层归属结果无效');e.paintGeneratedFile=e.file;e.file=row.file;const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;e.assetTime=(await stat(e.contentFile)).mtimeMs;}
+    if((result.outputs||[]).length!==enabled.length)throw new Error('原像素图层归属结果不完整');
+    task.paintOwnership={engine:result.engine,foregroundPixels:result.foregroundPixels,maskThreshold:result.maskThreshold};
+  }
+
+  async function exportArtifact(task, kind, signal, openAfterExport = false, draft = false) {
+        if(draft&&(kind!=='psd'||task.splitMode!=='painting'||task.sourceFidelity?.verified!==true||task.paintabilityCheck?.verified!==false))throw new Error('只有保留原貌但独立层尚未通过的绘画任务可以导出PSD草稿');
         const stale=task.elements.some(e=>e.enabled&&e.nativeText&&e.nativePreviewSignature!==hash(nativeRepresentation(e)));
-        if(stale||(task.splitMode!=='painting'&&task.analysisStrategy==='dense'&&task.completionPolicy!=='practical'&&task.assemblyCheck?.verified===false)||(task.reconstruction==='complete'&&!layeredDeliveryAccepted(task))){
+        if(!draft&&(stale||(task.splitMode!=='painting'&&task.analysisStrategy==='dense'&&task.completionPolicy!=='practical'&&task.assemblyCheck?.verified===false)||(task.reconstruction==='complete'&&!layeredDeliveryAccepted(task)))){
           for(const e of task.elements.filter(e=>e.enabled)){
             if(e.nativeText)await extract(task,e,{},signal);
             e.contentFile ||=join(task.directory,'layers',e.id+'-'+safeImageName(e.name+'.png'));
@@ -432,17 +449,21 @@ export function createLayeredImageService(h, overrides = {}) {
         }
         const prepared = task.elements.map(e => ({ ...e, ...(e.nativeText ? { geometry: textLayerGeometry(e) } : {}) }));
         const manifest = await pixel({ operation: 'assemble', directory: task.directory, width: task.width, height: task.height, elements: prepared }, signal);
+        if(draft){const fidelity=await pixel({operation:'compare-source-pixels',source:task.source,input:manifest.preview},signal);if(!fidelity.verified)throw new Error('草稿当前合成已偏离原图，不能作为保留原貌的草稿导出');}
         const highDensity=[];
         for(const e of prepared.filter(e=>e.enabled&&e.enhancementCheck?.accepted===true&&e.enhancedFile&&isPathWithin(task.directory,e.enhancedFile))){
           if(await exists(e.enhancedFile))highDensity.push({id:e.id,hash:hash(await readFile(e.enhancedFile))});
         }
-        const signature = hash({exporterRevision:5,highDensity,layers:prepared.map(e => ({ id:e.id, assetKey:e.assetKey, type:e.type,nativeText:e.nativeText, native:e.nativeText?nativeRepresentation(e):undefined,z:e.z, enabled:e.enabled, bounds:e.bounds })),composite:hash(await readFile(manifest.composite))});
+        // Different ownership masks can render the same original composite but
+        // contain different editable layers; include each actual layer's bytes.
+        const layerPixels=[];for(const e of prepared.filter(e=>e.enabled&&!e.nativeText))layerPixels.push({id:e.id,hash:hash(await readFile(e.contentFile||e.file))});
+        const signature = hash({exporterRevision:6,draft,highDensity,layerPixels,layers:prepared.map(e => ({ id:e.id, assetKey:e.assetKey, type:e.type,nativeText:e.nativeText, native:e.nativeText?nativeRepresentation(e):undefined,z:e.z, enabled:e.enabled, bounds:e.bounds })),composite:hash(await readFile(manifest.composite))});
         const checkpoint = task.exportCheckpoint;
         let output, published;
         if (checkpoint?.kind === kind && checkpoint.signature === signature && await exists(checkpoint.published?.path)) {
           output = checkpoint.output; published = checkpoint.published;
         } else {
-        const base = task.name.replace(/\.[^.]+$/, ''); output = join(task.directory, base + (task.flat ? '-普通转换-' : '-拆层-') + Date.now() + '.' + kind);
+        const base = task.name.replace(/\.[^.]+$/, ''); output = join(task.directory, base + (draft ? '-未完成草稿-' : task.flat ? '-普通转换-' : '-拆层-') + Date.now() + '.' + kind);
         if (kind === 'psd') await writeFile(output, await buildLayeredPsd(manifest), { flag: 'wx' });
         else if (kind === 'svg') await writeFile(output, await buildLayeredSvg(task), { encoding: 'utf8', flag: 'wx' });
         else {
@@ -497,6 +518,7 @@ export function createLayeredImageService(h, overrides = {}) {
         if (h.writeManagedSource) published = await h.writeManagedSource(join(task.directory, '..', '..', '..'), published.name, await readFile(output), kind);
           task.exportCheckpoint = { kind, signature, output, published }; await save(task);
         }
+        if(draft)published={...published,draft:true,validation:'independent-layers-incomplete',issues:task.paintabilityCheck.issues||[]};
         if (h.cacheSourcePreview) await h.cacheSourcePreview(published.path, published.mtime, kind, manifest.preview);
         if (!task.exports.some(file => file.path === published.path)) task.exports.push(published); task.preview = manifest.preview;
         // Persist the delivered file before launching an external editor.
@@ -522,8 +544,9 @@ export function createLayeredImageService(h, overrides = {}) {
             task.warnings.push('文件已保存，但未能自动打开 Adobe：' + String(error.message || error).slice(0, 240));
           }
         }
-        task.status = 'ready'; task.stage = 'complete'; task.progress = 100;
-        task.message = kind.toUpperCase() + ' 已保存到项目，可在画布中继续编辑' + (opened ? '，已打开 Adobe' : '');
+        task.status = draft?'needs_review':'ready'; task.stage = draft?'verification':'complete'; task.progress = 100;
+        task.message = draft?'PSD草稿已保存；原貌合成通过，但独立图层尚有未解决问题，可继续修复'+(opened?'，已打开 Photoshop':''):kind.toUpperCase() + ' 已保存到项目，可在画布中继续编辑' + (opened ? '，已打开 Adobe' : '');
+        if(draft)task.error='独立图层未通过：'+(task.paintabilityCheck.issues||[]).map(i=>i.reason).join('；').slice(0,900);
   }
 
   async function prepareRun(task, body, signal) {
@@ -662,7 +685,7 @@ export function createLayeredImageService(h, overrides = {}) {
           task.warnings.push('“'+e.name+'”文字排版超界或重叠，已自动改用原图文字区域，避免重复排版');
         }
         if(task.reconstruction!=='complete'&&order.some(e=>!e.nativeText&&overlapping.has(e.id)))await separateRasterText(true);
-        if(task.splitMode==='painting')await clipPaintingLayers(task,enabled,signal);
+        if(task.splitMode==='painting'){await restoreGeneratedPainting(task,enabled);await clipPaintingLayers(task,enabled,signal);await retainVisibleSource(task,enabled,signal);}
         let manifest = await recoverLocal(task, '图层装配', () => pixel({ operation: 'assemble', directory: task.directory, width: task.width, height: task.height, elements: enabled }, signal), signal);
 
         if(task.splitMode==='painting'){
@@ -698,6 +721,9 @@ export function createLayeredImageService(h, overrides = {}) {
           }
         }
         task.preview=manifest.preview;await save(task);
+        if(task.splitMode==='painting'&&task.sourceFidelity?.method==='visible-source-pixels'&&task.sourceFidelity.verified){
+          task.assemblyCheck={signature:hash({readbackRevision:5,image:hash(await readFile(manifest.preview))}),issues:[],remainingIssues:[],complete:true,verified:true,method:'source-pixel-comparison'};
+        }
         const inspectAssembly=()=> (overrides.readback||inspectLayerReadback)(ctx,task,manifest.preview,AbortSignal.any([signal,AbortSignal.timeout(layerReadbackTimeout(task))]),{pixel,onProgress:async p=>{task.message='正在对照原图核对图像分区 '+p.completed+'/'+p.total+'，已检查 '+p.checked+' 个局部…';await save(task);}});
         if(task.completionPolicy!=='practical'&&(task.analysisStrategy==='dense'||task.reconstruction==='complete')&&(overrides.readback||ctx.llm?.prepareCall)){
           const signature=hash({readbackRevision:5,image:hash(await readFile(manifest.preview))});
@@ -812,7 +838,7 @@ export function createLayeredImageService(h, overrides = {}) {
         }
         if(task.splitMode==='painting'){
           task.stage='verification';task.message='正在逐层检查遮挡补全和内容归属，不能只看合成图…';await save(task);
-          task.paintabilityCheck=await (overrides.paintability||inspectPaintingLayers)(ctx,task,AbortSignal.any([signal,AbortSignal.timeout(600000)]));await save(task);
+          task.paintabilityCheck=await (overrides.paintability||inspectPaintingLayers)(ctx,task,AbortSignal.any([signal,AbortSignal.timeout(600000)]),{pixel});await save(task);
           const repairTargets=[...new Set(task.paintabilityCheck.issues.map(i=>i.id))].map(id=>enabled.find(e=>e.id===id)).filter(e=>e&&!e.nativeText&&['image','background'].includes(e.type));
           if(!task.paintabilityCheck.verified&&repairTargets.length&&repairTargets.length<=2&&repairTargets.length===new Set(task.paintabilityCheck.issues.map(i=>i.id)).size&&task.maxImageRequests-task.generationAttempts>=repairTargets.length){
             task.message='正在自动修复 '+repairTargets.length+' 个图层的遮挡或内容归属问题，复用其他素材…';await save(task);
@@ -820,17 +846,21 @@ export function createLayeredImageService(h, overrides = {}) {
               e.paintRepairFeedback=task.paintabilityCheck.issues.filter(i=>i.id===e.id).map(i=>i.reason).join('；').slice(0,1200);
               task.paintabilityRepairs=[...(task.paintabilityRepairs||[]),{id:e.id,reason:e.paintRepairFeedback,at:Date.now()}];
               e.revision=(e.revision||0)+1;e.assetKey=hash({previous:e.assetKey,paintingRepair:e.revision,feedback:e.paintRepairFeedback});delete e.reusedRawFile;delete e.rawFile;
-              await extract(task,e,settings,signal);const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;e.assetTime=(await stat(e.contentFile)).mtimeMs;
+              delete e.paintGeneratedFile;await extract(task,e,settings,signal);const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;e.assetTime=(await stat(e.contentFile)).mtimeMs;
             }
-            await clipPaintingLayers(task,enabled,signal);
+            await restoreGeneratedPainting(task,enabled);await clipPaintingLayers(task,enabled,signal);await retainVisibleSource(task,enabled,signal);
             manifest=await pixel({operation:'assemble',directory:task.directory,width:task.width,height:task.height,elements:enabled},signal);task.preview=manifest.preview;
             if(task.sourceFidelity?.method==='visible-source-pixels'){
               task.sourceFidelity={...await pixel({operation:'compare-source-pixels',source:task.source,input:manifest.preview},signal),method:'visible-source-pixels'};
               if(!task.sourceFidelity.verified){const error=new Error('自动补画改变了原图可见画面，结果已保存但未通过还原检查，本轮停止重复生图。');error.code='LAYER_VERIFICATION_PENDING';throw error;}
             }
-            const checked=partitionReadbackTypography(task.elements,await inspectAssembly(),task.quality?.fontPolicy||'substitute');
-            task.assemblyCheck={signature:hash({readbackRevision:5,image:hash(await readFile(manifest.preview))}),issues:checked.issues,remainingIssues:checked.issues,complete:checked.complete!==false,verified:checked.complete!==false&&checked.issues.length===0};
-            task.paintabilityCheck=await (overrides.paintability||inspectPaintingLayers)(ctx,task,AbortSignal.any([signal,AbortSignal.timeout(600000)]));await save(task);
+            if(task.sourceFidelity?.method==='visible-source-pixels'&&task.sourceFidelity.verified){
+              task.assemblyCheck={signature:hash({readbackRevision:5,image:hash(await readFile(manifest.preview))}),issues:[],remainingIssues:[],complete:true,verified:true,method:'source-pixel-comparison'};
+            }else{
+              const checked=partitionReadbackTypography(task.elements,await inspectAssembly(),task.quality?.fontPolicy||'substitute');
+              task.assemblyCheck={signature:hash({readbackRevision:5,image:hash(await readFile(manifest.preview))}),issues:checked.issues,remainingIssues:checked.issues,complete:checked.complete!==false,verified:checked.complete!==false&&checked.issues.length===0};
+            }
+            task.paintabilityCheck=await (overrides.paintability||inspectPaintingLayers)(ctx,task,AbortSignal.any([signal,AbortSignal.timeout(600000)]),{pixel});await save(task);
           }
           if(!task.paintabilityCheck.verified){const error=new Error('绘画分层尚有问题：'+task.paintabilityCheck.issues.map(i=>(task.elements.find(e=>e.id===i.id)?.name||i.id)+'：'+i.reason).join('；'));error.code='LAYER_VERIFICATION_PENDING';throw error;}
         }
@@ -1059,18 +1089,20 @@ export function createLayeredImageService(h, overrides = {}) {
     },
     async export(body) {
       const task = await load(body, body.id); ensureIdle(task);
+      const draft=body.draft===true;
+      if(draft&&(body.format!=='psd'||task.splitMode!=='painting'||task.sourceFidelity?.verified!==true||task.paintabilityCheck?.verified!==false))throw new Error('当前任务不能导出保留原貌的PSD草稿');
       task.quality=automaticLayerQuality(task.quality);
       if (hasBlockingLayerQuality(task.quality)) throw new Error('图层结构存在无效数据，无法导出，请重新分析');
       if (!['ai', 'psd', 'svg'].includes(body.format)) throw new Error('请选择 AI、PSD 或 SVG 格式');
       if (!task.elements.length || task.elements.some(e => e.enabled && (e.status !== 'complete' || !e.file))) throw new Error('请先完成所有已选图层的提取');
       task.status = 'running'; task.stage = 'export'; task.progress = 10; task.error = ''; task.message = '正在生成 ' + body.format.toUpperCase() + ' 文件…';
       start(task, async signal => {
-        if(task.reconstruction==='complete'&&(task.textTruthVersion!==4||task.materialGeometryTruth!==1)&&task.analysisSource&&task.analysisStrategy==='dense'&&ctx.llm?.prepareCall){
+        if(!draft&&task.reconstruction==='complete'&&(task.textTruthVersion!==4||task.materialGeometryTruth!==1)&&task.analysisSource&&task.analysisStrategy==='dense'&&ctx.llm?.prepareCall){
           await refreshCompleteSourceText(task,signal);
           await refreshCompleteMaterialGeometry(task,signal);
           const settings=await prepareRun(task,{...body,engine:task.engine,autoExportFormat:'',maxImageRequests:task.maxImageRequests},signal);await executeRun(task,settings,signal);
         }
-        await recoverLocal(task, '导出文件', () => exportArtifact(task, body.format, signal, body.openAfterExport === true), signal);
+        await recoverLocal(task, '导出文件', () => exportArtifact(task, body.format, signal, body.openAfterExport === true,draft), signal);
       });
       return present(task);
     },

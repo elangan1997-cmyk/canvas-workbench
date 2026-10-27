@@ -20,6 +20,7 @@ async function fixture(t, generation) {
   const generated = [];
   const pixel = async spec => {
     if (spec.operation === 'compare-source-pixels') return {verified:true,maxError:0,meanError:0};
+    if (spec.operation === 'painting-source-ownership') { await mkdir(spec.directory,{recursive:true});const outputs=[];for(const e of spec.elements){const file=join(spec.directory,e.id+'.png');await writeFile(file,await readFile(e.input));outputs.push({id:e.id,file});}return {engine:'test-source-ownership',outputs}; }
     if (spec.operation === 'source-visible-details') return {eligible:false};
     if (spec.operation === 'source-alpha-transfer') return {engine:'source-pixels-model-alpha'};
     if (spec.operation === 'text-colors') return {colors:[]};
@@ -589,12 +590,12 @@ test('detailed service persists an executable region plan and writes the actual 
  const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'needs_review',task.error);assert.equal(isolated,1);assert.equal(task.exports.length,0);assert.match(task.error,/下层被挖/);assert.match(f.generated[0].prompt,/合理补绘/);
  });
 
-test('painting rejects visible appearance changes even when isolated layers pass without repeating generation',async t=>{
- const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic',hiddenContent:'连续补全遮挡'}:e)});
+test('painting accepts exact source composite only after independent layer QA',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic'}:e)});
  const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};
- f.overrides.readback=async()=>({complete:true,issues:[{id:'object',kind:'image',reason:'重建笔触略有差异',strategy:'regenerate-cutout'}]});f.overrides.paintability=async()=>({verified:true,issues:[],checked:2});
+ f.overrides.readback=async()=>{assert.fail('exact pixel comparison is definitive for visible appearance');};let isolated=0;f.overrides.paintability=async()=>{isolated++;return {verified:true,issues:[]};};
  const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(a);await service.run({id:a.id,autoExportFormat:'psd',maxImageRequests:2});const task=await service.settled(a);
- assert.equal(task.status,'needs_review',task.error);assert.equal(task.generationAttempts,2);assert.equal(task.completeness.complete,false);assert.equal(task.completeness.paintingAccepted,false);assert.equal(task.assemblyCheck.verified,false);assert.equal(task.exports.length,0);
+ assert.equal(task.status,'ready',task.error);assert.equal(task.sourceFidelity.verified,true);assert.equal(task.assemblyCheck.method,'source-pixel-comparison');assert.equal(isolated,1);assert.equal(task.exports.length,1);
 });
 
 test('painting automatically repairs one bounded round of isolated holes within the remaining request budget',async t=>{
@@ -617,4 +618,22 @@ test('old painting ready flags without source fidelity are invalidated on reload
  const f=await fixture(t),before=await f.service.get(f.body),file=join(before.outputDirectory,'task.json'),stored=JSON.parse(await readFile(file,'utf8'));
  Object.assign(stored,{splitMode:'painting',status:'ready',completeness:{complete:false,paintingAccepted:true},paintabilityCheck:{verified:true},assemblyCheck:{complete:true,verified:false}});delete stored.sourceFidelity;await writeFile(file,JSON.stringify(stored));
  const service=createLayeredImageService(f.h,f.overrides),task=await service.get(f.body);assert.equal(task.status,'needs_review');assert.equal(task.completeness.paintingAccepted,false);assert.match(task.error,/原貌/);assert.equal(f.generated.length,0);
+});
+
+test('painting resumption reuses generated assets and never treats source-owned layers as generation inputs',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic'}:e)});
+ const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};f.overrides.paintability=async()=>({verified:true,issues:[]});
+ const service=createLayeredImageService(f.h,f.overrides),task=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(task);
+ await service.run({id:task.id,maxImageRequests:2});let result=await service.settled(task);assert.equal(result.status,'ready',result.error);assert.equal(f.generated.length,2);
+ await service.run({id:task.id,maxImageRequests:2});result=await service.settled(task);assert.equal(result.status,'ready',result.error);assert.equal(f.generated.length,2);
+ const saved=JSON.parse(await readFile(join(result.outputDirectory,'task.json'),'utf8'));for(const e of saved.elements.filter(e=>e.enabled)){assert.match(e.file,/paint-source-owned/);assert.doesNotMatch(e.paintGeneratedFile,/paint-source-owned/);}
+});
+
+test('painting exports an explicitly labelled source-faithful PSD draft without marking independent layers complete',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements().map(e=>e.type==='image'?{...e,visualKind:'graphic'}:e)});
+ const base=f.overrides.pixel;f.overrides.pixel=async spec=>{if(spec.operation==='analysis-crop'){await mkdir(join(spec.output,'..'),{recursive:true});await writeFile(spec.output,'crop');return{};}return base(spec);};f.overrides.paintability=async()=>({verified:false,issues:[{id:'object',reason:'图层边缘仍有残留'}]});
+ const service=createLayeredImageService(f.h,f.overrides),task=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(task);await service.run({id:task.id,maxImageRequests:2});let result=await service.settled(task);assert.equal(result.status,'needs_review');assert.equal(result.exports.length,0);
+ await service.export({id:task.id,format:'psd',draft:true});result=await service.settled(task);assert.equal(result.status,'needs_review');assert.equal(result.exports.length,1);assert.equal(result.exports[0].draft,true);assert.match(result.exports[0].name,/未完成草稿/);assert.match(result.error,/图层边缘仍有残留/);assert.equal(f.generated.length,2);
+ const saved=JSON.parse(await readFile(join(result.outputDirectory,'task.json'),'utf8'));const foreground=saved.elements.find(e=>e.type==='image');await writeFile(foreground.contentFile,'changed ownership with same composite');await service.export({id:task.id,format:'psd',draft:true});result=await service.settled(task);assert.equal(result.exports.length,2,'different layer bytes cannot reuse a stale draft');
+ await assert.rejects(service.export({id:task.id,format:'ai',draft:true}),/不能导出/);
 });

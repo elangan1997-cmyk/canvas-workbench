@@ -427,7 +427,7 @@ with tempfile.TemporaryDirectory() as temp:
  r=Path(temp);frame=r/'f.png';scene=r/'s.png';out=r/'o.png'
  im=Image.new('RGBA',(100,140));ImageDraw.Draw(im).ellipse((10,10,90,130),outline='white',width=7);im.save(frame)
  Image.new('RGBA',(100,140),(20,80,40,255)).save(scene)
- result=run({'operation':'clip-paint-scene','input':str(scene),'frame':str(frame),'output':str(out)});assert result['hasTransparency'];im=Image.open(out);assert im.getpixel((50,70))[3]==255 and im.getpixel((0,0))[3]==0
+ result=run({'operation':'clip-paint-scene','input':str(scene),'frame':str(frame),'output':str(out)});assert result['hasTransparency'];im=Image.open(out);assert im.getpixel((50,70))[3]==255 and im.getpixel((50,10))[3]==255 and im.getpixel((0,0))[3]==0
  broken=Image.new('RGBA',(100,140),(20,80,40,255));ImageDraw.Draw(broken).rectangle((40,60,60,90),fill=(0,0,0,0));broken.save(scene)
  try:run({'operation':'clip-paint-scene','input':str(scene),'frame':str(frame),'output':str(out)})
  except ValueError as e:assert '补满' in str(e)
@@ -435,3 +435,25 @@ with tempfile.TemporaryDirectory() as temp:
  print('PASS: actual frame clipping and continuous underpainting')
 `;const result=spawnSync(python,['-c',script],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(result.status,0,result.stdout+result.stderr);
  });
+
+test('painting source ownership keeps the visible original while reconstructed pixels remain behind the upper layer',t=>{
+ const python=process.env.DSH_TEST_PYTHON||join(homedir(),'.dsh/canvas-workbench/psd-runtime',process.platform==='win32'?'Scripts/python.exe':'bin/python');
+ const script=`
+import sys,tempfile
+from pathlib import Path
+sys.path.insert(0,'scripts')
+from PIL import Image,ImageDraw,ImageChops
+from layered_image import run
+with tempfile.TemporaryDirectory() as tmp:
+ p=Path(tmp);original=Image.new('RGBA',(40,40),(20,30,40,255));ImageDraw.Draw(original).rectangle((10,10,29,29),fill=(180,90,10,255));ImageDraw.Draw(original).rectangle((20,20,35,35),fill=(240,230,220,255));original.save(p/'source.png')
+ bg=Image.new('RGBA',(40,40),(1,2,100,255));bg.save(p/'bg.png');mid=Image.new('RGBA',(40,40));ImageDraw.Draw(mid).rectangle((10,10,29,29),fill=(1,100,2,255));mid.save(p/'mid.png');front=Image.new('RGBA',(40,40));ImageDraw.Draw(front).rectangle((20,20,35,35),fill=(100,2,1,255));front.save(p/'front.png')
+ rows=[{'id':'b','type':'background','z':0,'input':str(p/'bg.png')},{'id':'m','type':'image','z':1,'input':str(p/'mid.png')},{'id':'f','type':'image','z':2,'input':str(p/'front.png')}]
+ r=run({'operation':'painting-source-ownership','source':str(p/'source.png'),'directory':str(p/'out'),'elements':rows});paths={x['id']:x['file'] for x in r['outputs']};b=Image.open(paths['b']);m=Image.open(paths['m']);f=Image.open(paths['f']);composite=Image.alpha_composite(Image.alpha_composite(b,m),f)
+ assert ImageChops.difference(composite,original).getbbox() is None
+ assert m.getpixel((25,25))==(1,100,2,255),m.getpixel((25,25))
+ assert b.getpixel((25,25))[3]==255 and b.getpixel((25,25))!=original.getpixel((25,25)),b.getpixel((25,25))
+ assert m.getpixel((15,15))==original.getpixel((15,15))
+ run({'operation':'painting-qa-preview','input':paths['f'],'output':str(p/'qa.png')});qa=Image.open(p/'qa.png');assert qa.getpixel((0,0))==(150,150,150,255);assert qa.getpixel((25,25))==f.getpixel((25,25))
+ print('PASS')
+`;const result=spawnSync(python,['-c',script],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});assert.equal(result.status,0,result.stdout+result.stderr);
+});

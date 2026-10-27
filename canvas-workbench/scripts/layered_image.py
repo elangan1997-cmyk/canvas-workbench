@@ -61,6 +61,28 @@ def save(im, file):
     im.save(file, 'PNG')
 
 
+def align_hidden_background(original, generated, mask):
+    """Bring reconstructed hidden background toward its visible boundary.
+
+    The correction is computed only from pixels outside the occluder and is
+    applied only inside it. Visible source pixels are never replaced.
+    """
+    import numpy as np
+    height,width=mask.shape
+    ratio=min(1.0,768/max(width,height));size=(max(1,round(width*ratio)),max(1,round(height*ratio)))
+    src=np.asarray(Image.fromarray(original[:,:,:3]).resize(size,Image.Resampling.BILINEAR)).astype('float32')
+    gen=np.asarray(Image.fromarray(generated[:,:,:3]).resize(size,Image.Resampling.BILINEAR)).astype('float32')
+    covered=np.asarray(Image.fromarray((mask*255).astype('uint8')).resize(size,Image.Resampling.BOX))>0
+    boundary=src-gen;delta=np.zeros_like(boundary);delta[~covered]=boundary[~covered]
+    for _ in range(140):
+        padded=np.pad(delta,((1,1),(1,1),(0,0)),mode='edge')
+        average=(padded[:-2,1:-1]+padded[2:,1:-1]+padded[1:-1,:-2]+padded[1:-1,2:])*.25
+        delta[covered]=average[covered]
+    correction=np.stack([np.asarray(Image.fromarray(delta[:,:,i],mode='F').resize((width,height),Image.Resampling.BILINEAR)) for i in range(3)],axis=2)
+    result=generated.copy();result[:,:,:3]=np.clip(generated[:,:,:3].astype('float32')+correction,0,255).astype('uint8')
+    return result
+
+
 def strict_font(postscript, size, text=''):
     # Reuse the platform-aware search, never its system-font fallback.
     from export_text_psd import _resolve_font_file
@@ -444,7 +466,10 @@ def run(spec):
                 marked=pending.copy();ImageDraw.floodfill(marked,point,128,thresh=0);component=marked.point(lambda v:255 if v==128 else 0);area=sum(component.histogram()[1:]);pending=ImageChops.subtract(pending,component)
                 if area>best:best=area;selected=component
         if selected is None:raise ValueError('边框内部区域无法定位')
-        mask=selected.filter(ImageFilter.MaxFilter(5));a=np.asarray(scene.getchannel('A'));m=np.asarray(mask)>0
+        # The framed scene must also extend under the frame and its leaves.
+        # Otherwise hiding/moving the frame exposes a frame-shaped hole.
+        interior=selected.filter(ImageFilter.MaxFilter(5));frame_mask=frame.getchannel('A').point(lambda v:255 if v>=128 else 0)
+        mask=ImageChops.lighter(interior,frame_mask);a=np.asarray(scene.getchannel('A'));m=np.asarray(mask)>0
         if np.any(a[m]<250):raise ValueError('边框下方场景尚未补满，不能把透明洞当作绘画底层')
         scene.putalpha(mask);save(scene,spec['output']);return {'engine':'paint-frame-clipping','interiorPixels':int(m.sum()),**info(scene)}
     if op == 'source-visible-details':
@@ -472,6 +497,41 @@ def run(spec):
         a=np.asarray(load(spec['source']).convert('RGB')).astype('int16');b=np.asarray(load(spec['input']).convert('RGB')).astype('int16')
         if a.shape!=b.shape:raise ValueError('核对画布尺寸不同')
         delta=np.abs(a-b);return {'verified':int(delta.max())<=2,'maxError':int(delta.max()),'meanError':float(delta.mean())}
+    if op == 'painting-qa-preview':
+        im=load(spec['input']);base=Image.new('RGBA',im.size,(150,150,150,255));base.alpha_composite(im);save(base,spec['output']);return {'width':im.width,'height':im.height}
+    if op == 'painting-source-ownership':
+        import numpy as np
+        source=load(spec['source']);rows=sorted(spec['elements'],key=lambda e:e['z'])
+        if source.getchannel('A').getextrema()!=(255,255):raise ValueError('带透明的原图尚不能可靠保留源像素')
+        if len(rows)<2 or rows[0]['type']!='background' or any(e['type']!='image' for e in rows[1:]):raise ValueError('原像素绘画分层需要一个背景和独立图片图层')
+        images=[load(e['input']) for e in rows]
+        if any(im.size!=source.size for im in images):raise ValueError('分层素材与原图画布尺寸不一致')
+        original=np.asarray(source);arrays=[np.array(im) for im in images]
+        masks=[]
+        source_brightness=original[:,:,:3].astype('uint16').sum(axis=2)
+        for row,a in zip(rows[1:],arrays[1:]):
+            mask=a[:,:,3]>=128
+            if not row.get('paintClipId'):
+                # Recover only bright source strokes near bright candidate
+                # strokes; never expand entire objects into their background.
+                bright=mask&(a[:,:,:3].astype('uint16').sum(axis=2)>=660)
+                if bright.any():
+                    nearby=np.asarray(Image.fromarray((bright*255).astype('uint8')).filter(ImageFilter.MaxFilter(21)))>0
+                    mask|=nearby&(source_brightness>=660)
+            masks.append(mask)
+        if not all(mask.any() for mask in masks):raise ValueError('独立层蒙版为空，不能分配原图像素')
+        covered=np.zeros(original.shape[:2],dtype=bool)
+        for mask in masks:covered|=mask
+        outdir=Path(spec['directory']);outdir.mkdir(parents=True,exist_ok=True);outputs=[]
+        bg=original.copy();repaired=align_hidden_background(original,arrays[0],covered);bg[covered]=repaired[covered];bg[:,:,3]=255
+        file=outdir/(rows[0]['id']+'.png');save(Image.fromarray(bg),file);outputs.append({'id':rows[0]['id'],'file':str(file)})
+        upper=np.zeros(original.shape[:2],dtype=bool)
+        for i in range(len(masks)-1,-1,-1):
+            mask=masks[i];a=arrays[i+1].copy();visible=mask&~upper
+            a[visible,:3]=original[visible,:3];a[~mask,:3]=0;a[:,:,3]=np.where(mask,255,0).astype('uint8')
+            file=outdir/(rows[i+1]['id']+'.png');save(Image.fromarray(a),file);outputs.append({'id':rows[i+1]['id'],'file':str(file)})
+            upper|=mask
+        return {'engine':'source-visible-with-reconstructed-occlusion','outputs':outputs,'foregroundPixels':int(covered.sum()),'maskThreshold':128}
     if op == 'source-alpha-transfer':
         source=load(spec['source']);candidate=load(spec['input'])
         if source.size!=candidate.size:raise ValueError('模型蒙版与原图未对齐，未替换原图像素')
