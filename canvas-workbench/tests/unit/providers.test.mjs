@@ -11,7 +11,7 @@ import {
 } from '../../src/host/services/image-engine-settings.js';
 import { parseImagePayload, imageApiRetryDelay, modelIdsFromPayload, RETRYABLE_IMAGE_API_STATUSES, gatewaySizeFor } from '../../src/providers/image/openai-compatible.provider.js';
 import { imageMediaType, dataUrl } from '../../src/shared/utils/image-bytes.js';
-import { imageProviders, generateImage, ratioHintFor } from '../../src/providers/image-engine.js';
+import { imageProviders, generateImage, ratioHintFor, imageSizeFromPrompt, imageSizeFromUserMessages } from '../../src/providers/image-engine.js';
 import * as libShim from '../../lib/image-engine.js';
 
 test('registry: register / get / require / findByCapability', () => {
@@ -151,4 +151,22 @@ test('ratioHintFor:把画布选择明确注入模型提示词', () => {
   assert.match(hint, /2560×1080/);
   assert.match(hint, /必须遵守/);
   assert.equal(ratioHintFor('auto'), '');
+});
+
+test('自动比例从明确的生图要求识别，冲突时不猜测', () => {
+  assert.equal(imageSizeFromPrompt('做一张9:21的详情图'), '900x2100');
+  assert.equal(imageSizeFromPrompt('画幅比例 9：21，尺寸 900×2100'), '900x2100');
+  assert.equal(imageSizeFromPrompt('生成 1080x2520 的海报'), '1080x2520');
+  assert.equal(imageSizeFromPrompt('生成 9:21，参考图为 2:3'), '');
+  assert.equal(imageSizeFromPrompt('上午 10:30 出图'), '');
+  assert.equal(imageSizeFromPrompt('画一个鱼缸'), '');
+});
+
+test('工具改写漏掉比例时，从最近用户请求恢复比例', () => {
+  const messages = [{ role: 'user', content: [{ type: 'text', text: '生成 9:21 的详情页' }] },
+    { role: 'assistant', content: [{ type: 'text', text: '试试 2:3' }] },
+    { role: 'user', content: [{ type: 'text', text: '你再试试' }] }];
+  assert.equal(imageSizeFromUserMessages(messages), '900x2100');
+  assert.equal(imageSizeFromUserMessages([...messages, { role: 'user', content: '改成 1:1' }]), '100x100');
+  assert.equal(imageSizeFromUserMessages([...messages, { role: 'user', content: '比例自动' }]), '');
 });

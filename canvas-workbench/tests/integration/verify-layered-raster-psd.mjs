@@ -8,7 +8,7 @@ if(process.platform!=='darwin')throw Error('Requires macOS Photoshop');
 const [input,folder]=process.argv.slice(2);if(!input||!folder)throw Error('Expected task.json evidence-directory');
 const task=JSON.parse(await readFile(input,'utf8')),file=[...(task.exports||[])].reverse().find(e=>e.kind==='psd');
 if(!file)throw Error('No exported PSD');
-const rows=task.elements.filter(e=>e.enabled);if(rows.some(e=>e.nativeText))throw Error('Use the text acceptance driver for native text');
+const rows=file.layers || task.elements.filter(e=>e.enabled);if(rows.some(e=>e.nativeText))throw Error('Use the text acceptance driver for native text');
 const work=resolve(folder);await mkdir(work,{recursive:true});const source=join(work,'acceptance-copy.psd');await copyFile(file.path,source);
 const cfg=JSON.stringify({file:source,rows:rows.map(e=>({name:e.name,type:e.type,bounds:e.bounds})),width:task.width,height:task.height,work});
 const jsx=`#target photoshop

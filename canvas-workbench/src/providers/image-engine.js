@@ -13,6 +13,42 @@ imageProviders.register(openAICompatibleProvider);
 
 export { imageProviders };
 
+/** In auto mode, honor one unambiguous ratio or pixel size in the request.
+ * Conflicting dimensions deliberately remain auto rather than guessing. */
+export function imageSizeFromPrompt(prompt) {
+  const text = String(prompt || '').replace(/[：]/g, ':').replace(/[×✕]/g, 'x');
+  const sizes = [];
+  for (const match of text.matchAll(/(?<![\d.])(\d{2,5})\s*[xX*]\s*(\d{2,5})(?![\d.])/g)) {
+    const w = Number(match[1]), h = Number(match[2]);
+    if (w >= 64 && h >= 64 && w <= 10000 && h <= 10000) sizes.push([w, h]);
+  }
+  for (const match of text.matchAll(/(?<![\d.])(\d{1,2})\s*:\s*(\d{1,2})(?![\d.])/g)) {
+    const w = Number(match[1]), h = Number(match[2]);
+    const context = text.slice(Math.max(0, match.index - 16), match.index + match[0].length + 16);
+    const common = new Set(['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '9:21', '21:9', '1:2', '2:1']);
+    if (w > 0 && h > 0 && w <= 32 && h <= 32 && (common.has(`${w}:${h}`) || /比例|画幅|宽高比|aspect\s*ratio/i.test(context))) sizes.push([w, h]);
+  }
+  if (!sizes.length) return '';
+  const [w, h] = sizes[0];
+  if (sizes.some(([a, b]) => Math.abs(a / b - w / h) / (w / h) > 0.005)) return '';
+  return w < 64 && h < 64 ? `${w * 100}x${h * 100}` : `${w}x${h}`;
+}
+
+/** The agent may omit a user's ratio when rewriting an image prompt. */
+export function imageSizeFromUserMessages(messages) {
+  const users = (Array.isArray(messages) ? messages : []).filter(m => m && m.role === 'user').slice(-10);
+  for (let i = users.length - 1; i >= 0; i--) {
+    const content = users[i].content;
+    const value = typeof content === 'string' ? content : Array.isArray(content)
+      ? content.filter(part => part && (part.type === 'text' || part.type === 'input_text')).map(part => part.text || '').join('\n') : '';
+    const size = imageSizeFromPrompt(value);
+    if (size) return size;
+    // A new request for automatic proportions must not revive an older ratio.
+    if (/自动比例|比例自动|不限制比例/.test(value)) return '';
+  }
+  return '';
+}
+
 /** Turn the composer selection into explicit model-facing composition guidance. */
 export function ratioHintFor(imageSize) {
   const value = String(imageSize || '');
@@ -50,14 +86,17 @@ export async function generateImage({ ctx, image, mask, prompt, engine, signal, 
 }
 
 /** Generate or edit an image for the chat imagegen tool using the same route selected by the canvas. */
-export async function generateChatImage({ ctx, images = [], prompt, engine, signal }) {
+export async function generateChatImage({ ctx, images = [], prompt, engine, signal, userMessages = [] }) {
   const settings = await readImageEngineSettings();
   const selected = normalizeImageEngine(engine || settings.engine);
   const inputs = images.map((item) => Buffer.from(item || [])).filter((item) => item.length);
   if (!String(prompt || '').trim()) throw new Error('图片生成提示词不能为空');
   const provider = imageProviders.require(selected);
   const trimmed = String(prompt).trim();
-  const ratioHint = settings.imageSize && settings.imageSize !== 'auto' ? ratioHintFor(settings.imageSize) : '';
+  const requestedSize = settings.imageSize && settings.imageSize !== 'auto'
+    ? settings.imageSize : imageSizeFromPrompt(trimmed) || imageSizeFromUserMessages(userMessages);
+  const effectiveSettings = requestedSize ? { ...settings, imageSize: requestedSize } : settings;
+  const ratioHint = requestedSize ? ratioHintFor(requestedSize) : '';
   const effectivePrompt = ratioHint ? trimmed + '\n\n' + ratioHint : trimmed;
   // 数量统一在这里串行逐张:API 的 n 参数与并行请求实测都会被网关忽略/限流
   // (429 / n>1 只回一张),串行+间隔最稳,且占位数与产出张数严格一致。
@@ -65,14 +104,14 @@ export async function generateChatImage({ ctx, images = [], prompt, engine, sign
   const outputs = [];
   for (let index = 0; index < count; index += 1) {
     if (index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
-    const produced = await provider.generate({ ctx, images: inputs, prompt: effectivePrompt, settings, signal, sizeOnEdit: true });
+    const produced = await provider.generate({ ctx, images: inputs, prompt: effectivePrompt, settings: effectiveSettings, signal, sizeOnEdit: true });
     outputs.push(...(Array.isArray(produced) && produced.length ? produced : [produced]));
   }
   // 比例兜底:网关对非标 size 静默忽略、codex 上游恒 auto——显式选了比例时
   // 生成后统一裁到精确比例(给对比例时为无操作)。画布编辑/智能擦除走
   // generateImage,不经过这里,输出跟随原图。
-  if (settings.imageSize && settings.imageSize !== 'auto') {
-    const cropped = await Promise.all(outputs.map((buffer) => cropToRatio(ctx, buffer, settings.imageSize)));
+  if (requestedSize) {
+    const cropped = await Promise.all(outputs.map((buffer) => cropToRatio(ctx, buffer, requestedSize)));
     return { engine: selected, bytes: cropped[0], images: cropped };
   }
   return { engine: selected, bytes: outputs[0], images: outputs };

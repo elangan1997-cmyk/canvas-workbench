@@ -22,6 +22,7 @@ async function fixture(t, generation) {
     if (spec.operation === 'compare-source-pixels') return {verified:true,maxError:0,meanError:0};
     if (spec.operation === 'painting-source-ownership') { await mkdir(spec.directory,{recursive:true});const outputs=[];for(const e of spec.elements){const file=join(spec.directory,e.id+'.png');await writeFile(file,await readFile(e.input));outputs.push({id:e.id,file});}return {engine:'test-source-ownership',outputs}; }
     if (spec.operation === 'source-visible-details') return {eligible:false};
+    if (spec.operation === 'split-flat-paint-background') return {eligible:false};
     if (spec.operation === 'source-alpha-transfer') return {engine:'source-pixels-model-alpha'};
     if (spec.operation === 'text-colors') return {colors:[]};
     if (spec.operation === 'matte-quality') return {accepted:true};
@@ -635,5 +636,7 @@ test('painting exports an explicitly labelled source-faithful PSD draft without 
  const service=createLayeredImageService(f.h,f.overrides),task=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'painting',autoRun:false});await service.settled(task);await service.run({id:task.id,maxImageRequests:2});let result=await service.settled(task);assert.equal(result.status,'needs_review');assert.equal(result.exports.length,0);
  await service.export({id:task.id,format:'psd',draft:true});result=await service.settled(task);assert.equal(result.status,'needs_review');assert.equal(result.exports.length,1);assert.equal(result.exports[0].draft,true);assert.match(result.exports[0].name,/未完成草稿/);assert.match(result.error,/图层边缘仍有残留/);assert.equal(f.generated.length,2);
  const saved=JSON.parse(await readFile(join(result.outputDirectory,'task.json'),'utf8'));const foreground=saved.elements.find(e=>e.type==='image');await writeFile(foreground.contentFile,'changed ownership with same composite');await service.export({id:task.id,format:'psd',draft:true});result=await service.settled(task);assert.equal(result.exports.length,2,'different layer bytes cannot reuse a stale draft');
+ await service.export({id:task.id,format:'psd',draft:true,reconstructedBackground:true});result=await service.settled(task);assert.equal(result.status,'needs_review');assert.equal(result.exports.at(-1).reconstructedBackground,true);assert.ok(result.exports.at(-1).layers.some(e=>e.name==='完整补画环境（模型重建）'));assert.ok(!result.exports.at(-1).layers.some(e=>e.id.endsWith('-correction')));
+ await assert.rejects(service.export({id:task.id,format:'psd',reconstructedBackground:true}),/只能作为草稿/);
  await assert.rejects(service.export({id:task.id,format:'ai',draft:true}),/不能导出/);
 });

@@ -257,6 +257,41 @@ def crop_layer(spec):
     return {'bounds': {'x': box[0], 'y': box[1], 'width': crop.width, 'height': crop.height}, **info(crop)}
 
 
+def split_flat_paint_background(spec):
+    """Separate a reliably flat margin from its environment without altering pixels."""
+    import numpy as np
+    im = load(spec['input'])
+    rgb = np.asarray(im).copy()
+    h, w = rgb.shape[:2]
+    if np.any(rgb[:, :, 3] != 255) or min(w, h) < 40:
+        return {'eligible': False}
+    s = max(10, min(w, h) // 25)
+    corners = [rgb[:s, :s, :3], rgb[:s, -s:, :3], rgb[-s:, :s, :3], rgb[-s:, -s:, :3]]
+    medians = [np.median(c.reshape(-1, 3), axis=0) for c in corners]
+    stable = [np.percentile(np.max(np.abs(c.astype('int16') - m), axis=2), 95) <= 10 for c, m in zip(corners, medians)]
+    choices = [[j for j in range(4) if stable[j] and np.max(np.abs(medians[i] - medians[j])) <= 8] for i in range(4) if stable[i]]
+    group = max(choices, key=len, default=[])
+    if len(group) < 3:
+        return {'eligible': False}
+    color = np.median(np.stack([medians[i] for i in group]), axis=0).astype('uint8')
+    mask = np.max(np.abs(rgb[:, :, :3].astype('int16') - color.astype('int16')), axis=2) > 12
+    # Close tiny near-background-coloured holes inside painted scenery. Their
+    # original colours remain unchanged; only pixel ownership moves to the scene.
+    mask = np.asarray(Image.fromarray((mask * 255).astype('uint8')).filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))) > 0
+    fraction = float(mask.mean())
+    if not .005 < fraction < .75:
+        return {'eligible': False}
+    # Keep the original near-flat paper texture on the base. Its visible pixels
+    # and every environment pixel reconstruct the input without rounding drift.
+    base = rgb.copy()
+    base[mask, :3] = color
+    scene = rgb.copy()
+    scene[:, :, 3] = np.where(mask, 255, 0).astype('uint8')
+    save(Image.fromarray(base, 'RGBA'), spec['base'])
+    save(Image.fromarray(scene, 'RGBA'), spec['scene'])
+    return {'eligible': True, 'color': color.tolist(), 'sceneFraction': fraction}
+
+
 def background_plate(spec):
     original, generated = load(spec['source']), load(spec['input'])
     if original.size != generated.size:
@@ -422,6 +457,18 @@ def preserve_flat_canvas_margin(spec):
 
 def run(spec):
     op = spec.get('operation', 'inspect')
+    if op == 'split-flat-paint-background': return split_flat_paint_background(spec)
+    if op == 'painting-background-correction':
+        import numpy as np
+        actual = np.array(load(spec['input']))
+        model = np.array(load(spec['model']))
+        if actual.shape != model.shape or np.any(actual[:, :, 3] != 255) or np.any(model[:, :, 3] != 255):
+            raise ValueError('背景素材画幅或透明度不一致，无法生成原貌校正层')
+        changed = np.any(actual[:, :, :3] != model[:, :, :3], axis=2)
+        if not changed.any(): return {'eligible': False}
+        actual[:, :, 3] = np.where(changed, 255, 0).astype('uint8')
+        save(Image.fromarray(actual, 'RGBA'), spec['output'])
+        return {'eligible': True, 'changedPixels': int(changed.sum())}
     if op in ['text-colors','matte-quality','text-material-ownership','shape-evidence']:
         from layered_quality import text_colors,matte_quality,text_material_ownership,shape_evidence
         return {'text-colors':text_colors,'matte-quality':matte_quality,'text-material-ownership':text_material_ownership,'shape-evidence':shape_evidence}[op](spec)
