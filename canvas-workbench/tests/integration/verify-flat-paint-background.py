@@ -33,3 +33,14 @@ with tempfile.TemporaryDirectory() as folder:
     noisy.save(source)
     assert not split_flat_paint_background({'input':str(source), 'base':str(base), 'scene':str(scene)})['eligible']
 print('flat background split: exact reconstruction and ambiguous background rejection passed')
+
+with tempfile.TemporaryDirectory() as folder:
+    root=Path(folder); (root/'assets').mkdir(); (root/'layers').mkdir()
+    im=Image.new('RGBA',(100,100));ImageDraw.Draw(im).rectangle((20,30,39,49),fill=(200,20,10,255))
+    im.save(root/'assets'/'e1-returned.png'); im.crop((20,30,40,50)).save(root/'layers'/'e1-visible.png')
+    result=run({'operation':'recover-saved-layers','directory':str(root),'width':100,'height':100,'elements':[{'id':'e1','enabled':True},{'id':'e2','enabled':True}]})
+    assert result['layers'][0]['bounds']=={'x':20,'y':30,'width':20,'height':20}
+    assert result['missing']==['e2']
+    other=Image.new('RGBA',(100,100));other.paste(im.crop((20,30,40,50)),(50,60));other.save(root/'assets'/'e1-other.png')
+    assert run({'operation':'recover-saved-layers','directory':str(root),'width':100,'height':100,'elements':[{'id':'e1'}]})['missing']==['e1']
+print('saved layer recovery: exact match and ambiguous position rejection passed')

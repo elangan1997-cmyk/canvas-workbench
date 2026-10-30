@@ -1,3 +1,4 @@
+import {advanceLayerTiming,finishLayerTiming,beginLayerTiming} from './layered-run-timing.js';
 import {inspectPaintingLayers} from './layered-paintability.js';
 import {layeredModeOptions,buildLayerProductionPlan} from './layered-production-plan.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -61,6 +62,7 @@ export function createLayeredImageService(h, overrides = {}) {
   };
   const save = task => {
     task.updatedAt = Date.now();
+    advanceLayerTiming(task,task.updatedAt);
     const file = join(task.directory, 'task.json'), snapshot = JSON.stringify(task, null, 2);
     const chain = (saves.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
       await writeFile(file + '.tmp', snapshot, 'utf8'); await rename(file + '.tmp', file);
@@ -70,7 +72,7 @@ export function createLayeredImageService(h, overrides = {}) {
   };
   const present = task => ({ id: task.id, name: task.name, sourceHash: task.sourceHash,referenceSourceHash:task.referenceSourceHash||'', width: task.width, height: task.height,
     autoExportFormat: task.autoExportFormat, openAfterExport: task.openAfterExport, automatic: task.automatic === true, recoveryEvents: task.recoveryEvents || [],paintabilityRepairs:task.paintabilityRepairs||[],sourceFidelity:task.sourceFidelity||null,
-    status: task.status, stage: task.stage, message: task.message, progress: task.progress, error: task.error || '',
+    performance: task.performance || null, status: task.status, stage: task.stage, message: task.message, progress: task.progress, error: task.error || '',
     warnings: task.warnings || [], engine: task.engine || '', imageModel: task.imageModel || '', localOnly: task.localOnly === true, createdAt: task.createdAt, updatedAt: task.updatedAt,
     quality: task.quality ? { ...task.quality, reviewAcknowledged: task.qualityAcknowledged === true } : null, analysisModel: task.analysisModel || null, analysisAttempts: task.analysisAttempts || 0,
     analysisProgress:task.analysisProgress||null,analysisStrategy:task.analysisStrategy||'',analysisComplete:task.analysisComplete===true,
@@ -93,6 +95,16 @@ export function createLayeredImageService(h, overrides = {}) {
     if(task.splitMode==='painting'&&task.status==='ready'&&!layeredDeliveryAccepted(task)){
       task.status='needs_review';task.stage='verification';task.error='旧绘画分层尚未通过原貌还原检查，不能仅凭图层独立而显示完成；已保留文件和素材。';task.message=task.error;
       task.completeness={...(task.completeness||{}),complete:false,paintingAccepted:false};await save(task);
+    }
+    if(task.reconstruction==='complete'&&!task.flatGeometryRestoreVersion){
+      let plan;try{plan=JSON.parse(await readFile(join(dir,'analysis','layout.json'),'utf8')).result?.elements;}catch{}
+      for(const original of (plan||[]).filter(e=>e.graphicKind==='flat')){
+        const e=task.elements.find(n=>n.id===original.id);
+        if(!e||e.geometrySource!=='model-and-source-pixel-region')continue;
+        for(const k of ['x','y','width','height'])e[k]=original[k];
+        e.geometrySource='structural-flat-geometry';e.status='pending';e.file='';e.contentFile='';e.rawFile='';e.reusedRawFile='';delete e.surfaceSignature;
+      }
+      task.flatGeometryRestoreVersion=1;await save(task);
     }
     if(task.reconstruction==='complete'&&!task.nativeShapeRestoreVersion){
       let plan;try{plan=JSON.parse(await readFile(join(dir,'analysis','image-regions.json'),'utf8')).result?.elements;}catch{}
@@ -133,6 +145,7 @@ export function createLayeredImageService(h, overrides = {}) {
   };
   const start = (task, work) => {
     if (active.has(task.directory)) throw new Error('该拆层任务仍在执行，请等待当前步骤结束');
+    beginLayerTiming(task);
     const controller = new AbortController();
     const entry = { controller, promise: null };
     active.set(task.directory, entry);
@@ -146,7 +159,7 @@ export function createLayeredImageService(h, overrides = {}) {
         task.status = error.code==='LAYER_VERIFICATION_PENDING'?'needs_review':'failed'; task.stage = 'error'; task.error = String(error?.message || error).slice(0, 1200); task.message = task.error;
       }
     }).finally(async () => {
-      try { await save(task); } finally { active.delete(task.directory); }
+      try { finishLayerTiming(task); await save(task); } finally { active.delete(task.directory); }
     });
     // Every worker is retained and its error recorded. No unhandled rejection.
     entry.promise.catch(() => {});
@@ -234,11 +247,32 @@ export function createLayeredImageService(h, overrides = {}) {
     }
   }
 
-  async function extract(task, e, settings, signal) {
+  async function extract(task,e,settings,signal){
+    await extractAsset(task,e,settings,signal);
+    if(task.reconstruction==='complete'&&task.splitMode!=='painting'&&e.visualKind==='product'){
+      await pixel({operation:'source-alpha-transfer',source:task.source,input:e.file,output:e.file,binary:true},signal);e.extractionEngine='source-pixels-matte-alpha';
+    }
+  }
+  async function extractAsset(task, e, settings, signal) {
     const output = join(task.directory, 'assets', e.id + '-' + e.assetKey.slice(0, 20) + '.png');
     let raw = e.reusedRawFile || join(task.directory, 'assets', e.id + '-' + e.assetKey.slice(0, 20) + '.original');const wasModelCutout=e.forceModelCutout===true;
+    const restored=task.restoredLayerFiles?.[e.id];
+    if(restored&&isPathWithin(task.directory,restored)&&await exists(restored)){
+      await copyFile(restored,output);e.file=output;e.status='complete';e.error='';e.requestState='local';e.extractionEngine='verified-saved-layer';return;
+    }
     const detail=task.sourceDetailFiles?.[e.id];
     if(detail){if(!isPathWithin(task.directory,detail))throw new Error('原图细节路径无效');await copyFile(detail,output);e.file=output;e.status='complete';e.error='';e.requestState='local';e.extractionEngine='source-visible-detail';return;}
+    let nativeShape=false;
+    if(e.type==='shape'&&task.reconstruction==='complete'){
+      e.sourceShapeEvidence=await pixel({operation:'shape-evidence',input:task.source,element:e},signal);
+      nativeShape=e.sourceShapeEvidence.nativeEligible===true;
+    }
+    if(!nativeShape&&task.splitMode!=='painting'&&task.reconstruction==='complete'&&(e.type==='shape'||e.type==='image'&&(e.graphicKind==='flat'||Number.isFinite(e.surfaceRadius)))){
+      const surfaceSignature=hash({revision:5,source:task.sourceHash,bounds:[e.x,e.y,e.width,e.height],radius:e.surfaceRadius??e.radius,fill:e.fill,text:task.elements.filter(n=>n.enabled&&n.type==='text').map(n=>({bounds:n.recognitionBounds||[n.x,n.y,n.width,n.height],color:n.sourceTextColor||n.color,text:n.text}))});
+      if(e.surfaceSignature===surfaceSignature&&e.file===output&&await exists(output)){e.status='complete';e.error='';return;}
+      const surface=await pixel({operation:'source-surface',input:task.source,output,element:e,elements:task.elements},signal);
+      if(surface.eligible){Object.assign(e,{type:'image',visualKind:'graphic',extractionMode:'cutout',modeLocked:true,preserveSource:false,useOriginalRegion:true,sourceShapeFallback:true,surfaceRadius:surface.radius,surfaceSignature,file:output,status:'complete',error:'',requestState:'local',extractionEngine:surface.engine});return;}
+    }
     if(e.unresolvedAsGlyph||e.typographyKind){
       await pixel({operation:'source-glyph-cutout',input:task.source,output,element:e},signal);e.file=output;e.status='complete';e.error='';e.requestState='local';e.extractionEngine='source-unconfirmed-glyph';return;
     }
@@ -289,7 +323,7 @@ export function createLayeredImageService(h, overrides = {}) {
       return;
     }
     if(e.type==='shape'&&task.reconstruction==='complete'){
-      const evidence=await pixel({operation:'shape-evidence',input:task.source,element:e},signal);e.sourceShapeEvidence=evidence;
+      const evidence=e.sourceShapeEvidence||await pixel({operation:'shape-evidence',input:task.source,element:e},signal);e.sourceShapeEvidence=evidence;
       if(evidence.nativeEligible===false){
         const graphic={...e,foregroundColors:[e.fill||'#FFFFFF']},local=await pixel({operation:'graphic-cutout',input:task.source,output,element:graphic},signal);
         if(!local.eligible)throw new Error('原图没有对应实心图形，且原图轮廓尚未可靠提取：'+e.name);
@@ -310,6 +344,7 @@ export function createLayeredImageService(h, overrides = {}) {
       }
     }
     if (e.nativeText) {
+      if(e.nativePreviewSignature===hash(nativeRepresentation(e))&&e.file===output&&await exists(output)){e.status='complete';e.error='';return;}
       try { await pixel({ operation: 'text', width: task.width, height: task.height, element: { ...e, geometry: textLayerGeometry(e) }, output }, signal); e.extractionEngine='local-native-text';e.nativePreviewSignature=hash(nativeRepresentation(e)); }
       catch (error) {
         signal.throwIfAborted();
@@ -320,7 +355,7 @@ export function createLayeredImageService(h, overrides = {}) {
       }
       e.file = output; e.status = 'complete'; e.requestState = 'local'; return;
     }
-    if (await exists(output) && !e.forceModelCutout && !(e.type === 'background' && e.plateVersion !== 5 && await exists(raw))) {
+    if (await exists(output) && !e.forceModelCutout && !(e.type === 'background' && e.plateVersion !== 6 && await exists(raw))) {
       let checked;
       try { checked = await pixel({ operation: 'normalize', input: output, output, width: task.width, height: task.height, background: e.type === 'background', element: e, preserve_placement: true, allow_checkerboard: task.sourceCheckerboard === true }, signal); }
       catch (error) {
@@ -336,7 +371,7 @@ export function createLayeredImageService(h, overrides = {}) {
         e.extractionEngine=e.extractionEngine||(e.nativeText?'local-native-text':'model-reconstruction');
         if (checked.aligned) { e.alignment = checked.aligned; task.warnings.push('“' + e.name + '”已按原图区域回位，请核对边缘与字号'); }
         if (e.type === 'background') {
-          if (!e.platePrepared) { await pixel({ operation: 'background-plate', source: task.source, input: output, output, elements: task.elements }, signal); e.platePrepared = true; e.plateVersion = 5; }
+          if (!e.platePrepared) { await pixel({ operation: 'background-plate', source: task.source, input: output, output, elements: task.elements, preserveVisible:task.reconstruction==='complete'&&task.splitMode!=='painting' }, signal); e.platePrepared = true; e.plateVersion = 6; }
           await cleanPlate(task, e, signal);
         }
         return;
@@ -398,7 +433,7 @@ export function createLayeredImageService(h, overrides = {}) {
       if (!task.warnings.includes('部分素材由本地抠图生成透明边缘，请检查半透明细节及残影')) task.warnings.push('部分素材由本地抠图生成透明边缘，请检查半透明细节及残影');
     }
     e.file = output; e.error = '';
-    if (e.type === 'background') { await pixel({ operation: 'background-plate', source: task.source, input: output, output, elements: task.elements }, signal); e.platePrepared = true; e.plateVersion = 5; }
+    if (e.type === 'background') { await pixel({ operation: 'background-plate', source: task.source, input: output, output, elements: task.elements, preserveVisible:task.reconstruction==='complete'&&task.splitMode!=='painting' }, signal); e.platePrepared = true; e.plateVersion = 6; }
     if (e.type === 'background') await cleanPlate(task, e, signal);
     e.status = 'complete'; e.extractionEngine = 'model-reconstruction';
     e.actualPixels = inspected.actualPixels || [inspected.width, inspected.height];
@@ -436,8 +471,15 @@ export function createLayeredImageService(h, overrides = {}) {
     task.paintOwnership={engine:result.engine,foregroundPixels:result.foregroundPixels,maskThreshold:result.maskThreshold};
   }
 
-  async function exportArtifact(task, kind, signal, openAfterExport = false, draft = false, reconstructedBackground = false) {
-        if(draft&&(kind!=='psd'||task.splitMode!=='painting'||task.sourceFidelity?.verified!==true||task.paintabilityCheck?.verified!==false))throw new Error('只有保留原貌但独立层尚未通过的绘画任务可以导出PSD草稿');
+  function canExportPsdDraft(task) {
+    const enabled=task.elements.filter(e=>e.enabled);
+    if (!enabled.length || !enabled.every(e=>e.status==='complete' && e.file && e.contentFile && e.bounds)) return false;
+    if (task.splitMode==='painting') return task.sourceFidelity?.verified===true && task.paintabilityCheck?.verified===false;
+    return task.assemblyCheck?.verified===false && !!task.preview;
+  }
+
+  async function exportArtifact(task, kind, signal, openAfterExport = false, draft = false, reconstructedBackground = false, recovery = null) {
+        if(draft&&(kind!=='psd'||(!recovery&&!canExportPsdDraft(task))))throw new Error('当前素材不完整，无法导出 PSD 草稿');
         const stale=task.elements.some(e=>e.enabled&&e.nativeText&&e.nativePreviewSignature!==hash(nativeRepresentation(e)));
         if(!draft&&(stale||(task.splitMode!=='painting'&&task.analysisStrategy==='dense'&&task.completionPolicy!=='practical'&&task.assemblyCheck?.verified===false)||(task.reconstruction==='complete'&&!layeredDeliveryAccepted(task)))){
           for(const e of task.elements.filter(e=>e.enabled)){
@@ -447,7 +489,7 @@ export function createLayeredImageService(h, overrides = {}) {
           }
           await validateAssembly(task,{},signal,task.elements.filter(e=>e.enabled));
         }
-        let prepared = task.elements.map(e => ({ ...e, ...(e.nativeText ? { geometry: textLayerGeometry(e) } : {}) }));
+        let prepared = recovery ? recovery.elements : task.elements.map(e => ({ ...e, ...(e.nativeText ? { geometry: textLayerGeometry(e) } : {}) }));
         if (reconstructedBackground) {
           if (!draft || kind !== 'psd' || task.splitMode !== 'painting') throw new Error('模型补画背景仅支持绘画 PSD 草稿');
           const background = prepared.find(e => e.enabled && e.type === 'background');
@@ -486,7 +528,7 @@ export function createLayeredImageService(h, overrides = {}) {
         }
         const manifest = await pixel({ operation: 'assemble', directory: task.directory, width: task.width, height: task.height, elements: prepared }, signal);
         let draftFidelity;
-        if(draft){draftFidelity=await pixel({operation:'compare-source-pixels',source:task.source,input:manifest.preview},signal);if(!reconstructedBackground&&!draftFidelity.verified)throw new Error('草稿当前合成已偏离原图，不能作为保留原貌的草稿导出');}
+        if(draft&&task.splitMode==='painting'){draftFidelity=await pixel({operation:'compare-source-pixels',source:task.source,input:manifest.preview},signal);if(!reconstructedBackground&&!draftFidelity.verified)throw new Error('草稿当前合成已偏离原图，不能作为保留原貌的草稿导出');}
         const highDensity=[];
         for(const e of prepared.filter(e=>e.enabled&&e.enhancementCheck?.accepted===true&&e.enhancedFile&&isPathWithin(task.directory,e.enhancedFile))){
           if(await exists(e.enhancedFile))highDensity.push({id:e.id,hash:hash(await readFile(e.enhancedFile))});
@@ -556,7 +598,7 @@ export function createLayeredImageService(h, overrides = {}) {
           task.exportCheckpoint = { kind, signature, output, published }; await save(task);
         }
         published={...published,layers:prepared.filter(e=>e.enabled).map(e=>({id:e.id,name:e.name,type:e.type,bounds:e.bounds,nativeText:e.nativeText}))};
-        if(draft)published={...published,draft:true,validation:'independent-layers-incomplete',issues:task.paintabilityCheck.issues||[],...(reconstructedBackground?{reconstructedBackground:true,sourceFidelity:draftFidelity}: {})};
+        if(draft)published={...published,draft:true,validation:'independent-layers-incomplete',issues:task.splitMode==='painting'?(task.paintabilityCheck?.issues||[]):[...(task.assemblyCheck?.remainingIssues||[]),...(task.assemblyCheck?.incompleteRegions||[])],...(reconstructedBackground?{reconstructedBackground:true,sourceFidelity:draftFidelity}: {}),...(recovery?{recovered:true,recoveredMissing:recovery.missing,rasterOnly:true}: {})};
         if (h.cacheSourcePreview) await h.cacheSourcePreview(published.path, published.mtime, kind, manifest.preview);
         if (!task.exports.some(file => file.path === published.path)) task.exports.push(published); task.preview = manifest.preview;
         // Persist the delivered file before launching an external editor.
@@ -583,8 +625,8 @@ export function createLayeredImageService(h, overrides = {}) {
           }
         }
         task.status = draft?'needs_review':'ready'; task.stage = draft?'verification':'complete'; task.progress = 100;
-        task.message = draft?(reconstructedBackground?'模型补画背景 PSD 草稿已保存；画面可能与原图不同，独立图层仍待核对':'PSD草稿已保存；原貌合成通过，但独立图层尚有未解决问题，可继续修复')+(opened?'，已打开 Photoshop':''):kind.toUpperCase() + ' 已保存到项目，可在画布中继续编辑' + (opened ? '，已打开 Adobe' : '');
-        if(draft)task.error='独立图层未通过：'+(task.paintabilityCheck.issues||[]).map(i=>i.reason).join('；').slice(0,900);
+        task.message = draft?(recovery?'已恢复已保存素材并导出 PSD 草稿；画面未通过核验，文字保留为像素图层':reconstructedBackground?'模型补画背景 PSD 草稿已保存；画面可能与原图不同，独立图层仍待核对':task.splitMode==='painting'?'PSD草稿已保存；原貌合成通过，但独立图层尚有未解决问题，可继续修复':'PSD 草稿已保存；画面尚未通过核验，可继续修复')+(opened?'，已打开 Photoshop':''):kind.toUpperCase() + ' 已保存到项目，可在画布中继续编辑' + (opened ? '，已打开 Adobe' : '');
+        if(draft)task.error='尚未通过核验：'+(published.issues||[]).map(i=>i.reason||i.error).filter(Boolean).join('；').slice(0,900);
   }
 
   async function prepareRun(task, body, signal) {
@@ -598,6 +640,13 @@ export function createLayeredImageService(h, overrides = {}) {
         body={...body,elements:plan.elements};task.imageGeometryVersion=plan.version;
       }
       let elements = normalizeLayerElements(body.elements || task.elements, task.width, task.height);
+      if(elements.some(e=>e.sourceShapeFallback&&!Number.isFinite(e.surfaceRadius))){
+        try{
+          const original=JSON.parse(await readFile(join(task.directory,'analysis','layout.json'),'utf8')).result.elements;
+          for(const e of elements){const shape=original.find(n=>n.id===e.id&&n.type==='shape');if(e.sourceShapeFallback&&shape&&!Number.isFinite(e.surfaceRadius))e.surfaceRadius=shape.radius||0;}
+        }catch{}
+      }
+
       if(task.reconstruction==='complete')elements=completeLayerPlan(elements);
       if(task.analysisStrategy==='dense'&&task.reconstruction!=='complete'){
         const resolved=denseSourceStructure(elements);elements=normalizeLayerElements(resolved.elements,task.width,task.height);
@@ -664,7 +713,7 @@ export function createLayeredImageService(h, overrides = {}) {
         if(previous?.requestState==='unknown')e.requestState='unknown';
         if (e.type === 'background' && previous?.rawFile && (task.reconstruction==='complete'||removalKey(task.elements)===removalKey(elements)) && previous.description===e.description && previous.revision===e.revision && task.engine===engine && task.imageModel===(engine==='api'?settings.apiModel:settings.dshCodexModel) && isPathWithin(task.directory,previous.rawFile)) e.reusedRawFile=previous.rawFile;
         if (previous?.assetKey === key) Object.assign(e, { file: previous.file, rawFile: previous.rawFile, status: previous.status, requestState: previous.requestState,
-          extractionEngine: previous.extractionEngine,nativePreviewSignature:previous.nativePreviewSignature, enhancedFile:previous.enhancedFile,enhancementCheck:previous.enhancementCheck,platePrepared: previous.platePrepared, plateVersion: previous.plateVersion, alignment: previous.alignment, actualPixels: previous.actualPixels, returnedFraming: previous.returnedFraming, placementQualityIssues: previous.placementQualityIssues, assetTime: previous.assetTime, contentFile: previous.contentFile, bounds: previous.bounds });
+          cropSignature:previous.cropSignature,cropResult:previous.cropResult,surfaceSignature:previous.surfaceSignature,extractionEngine: previous.extractionEngine,nativePreviewSignature:previous.nativePreviewSignature, enhancedFile:previous.enhancedFile,enhancementCheck:previous.enhancementCheck,platePrepared: previous.platePrepared, plateVersion: previous.plateVersion, alignment: previous.alignment, actualPixels: previous.actualPixels, returnedFraming: previous.returnedFraming, placementQualityIssues: previous.placementQualityIssues, assetTime: previous.assetTime, contentFile: previous.contentFile, bounds: previous.bounds });
       }
       if (!body.retryUnknown && elements.some(e => e.enabled && e.requestState === 'unknown')) throw new Error('有请求结果未知，请先核对服务记录；确认仍需重试时勾选“接受未知请求可能重复消耗额度”');
       task.elements = elements; task.engine = engine; task.retryUnknown = body.retryUnknown === true;
@@ -715,7 +764,7 @@ export function createLayeredImageService(h, overrides = {}) {
           await fixCompleteText(task,[...overlapping].filter(id=>task.elements.some(e=>e.id===id&&e.type==='text')),settings,signal,true);
           layoutIssues=checkLayerLayout(task.elements,task.width,task.height);
         }
-        for (const e of order.filter(e=>task.reconstruction!=='complete'&&e.nativeText && overlapping.has(e.id))) {
+        for (const e of order.filter(e=>task.reconstruction!=='complete'&&task.editableText===false&&e.nativeText && overlapping.has(e.id))) {
           e.nativeText=false;e.fontAccepted=false;e.sourceTextFallback=true;
           await extract(task,e,settings,signal);
           const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;
@@ -765,8 +814,9 @@ export function createLayeredImageService(h, overrides = {}) {
         const inspectAssembly=()=> (overrides.readback||inspectLayerReadback)(ctx,task,manifest.preview,AbortSignal.any([signal,AbortSignal.timeout(layerReadbackTimeout(task))]),{pixel,onProgress:async p=>{task.message='正在对照原图核对图像分区 '+p.completed+'/'+p.total+'，已检查 '+p.checked+' 个局部…';await save(task);}});
         if(task.completionPolicy!=='practical'&&(task.analysisStrategy==='dense'||task.reconstruction==='complete')&&(overrides.readback||ctx.llm?.prepareCall)){
           const signature=hash({readbackRevision:5,image:hash(await readFile(manifest.preview))});
-          if(task.assemblyCheck?.signature!==signature||task.assemblyCheck?.complete===false||task.assemblyCheck?.verified===false){
-            for(let visualPass=0;visualPass<(task.reconstruction==='complete'?1:2);visualPass++){
+          if(task.assemblyCheck?.signature!==signature||task.assemblyCheck?.complete===false){
+            // One repair round and one readback; repeated delivery must reuse unchanged evidence.
+            for(let visualPass=0;visualPass<1;visualPass++){
             task.stage='verification';task.message='正在根据原图内容检查拆层结果…';await save(task);
             try{
               const discardExactCopies=async input=>{
@@ -841,7 +891,12 @@ export function createLayeredImageService(h, overrides = {}) {
                   await extract(task,e,settings,signal);const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;restored.push(e.id);continue;
                 }
                 if(task.reconstruction==='complete'&&e.type==='shape')continue;
-                if(e.type==='text'){e.nativeText=false;e.fontAccepted=false;e.sourceTextFallback=true;}
+                if(e.type==='text'){
+                  // A visual discrepancy is not permission to flatten editable type.
+                  // Keep it editable and report the issue in the delivered draft.
+                  if(e.nativeText&&task.editableText!==false)continue;
+                  e.nativeText=false;e.fontAccepted=false;e.sourceTextFallback=true;
+                }
                 else if(e.type==='shape'||e.enhancedFile){e.type='image';e.sourceRegion=true;e.modeLocked=true;e.extractionMode='photo';e.resolutionPolicy='preserve';delete e.enhancedFile;e.enhancementCheck={accepted:false,reason};}
                 else continue;
                 await extract(task,e,settings,signal);
@@ -857,11 +912,11 @@ export function createLayeredImageService(h, overrides = {}) {
                 manifest=await pixel({operation:'assemble',directory:task.directory,width:task.width,height:task.height,elements:enabled},signal);
               }
               repaired.push(...restored);return restored;};
-              if(task.splitMode!=='painting')await restoreIssues(checked.issues);
+              if(task.splitMode!=='painting')await restoreIssues(checked.issues.filter(i=>task.generationAttempts<task.maxImageRequests||i.kind==='missing-text'||task.elements.some(e=>e.id===i.id&&e.type==='text')));
               let finalCheck=checked;
               if(repaired.length)finalCheck=await discardExactCopies(await inspectAssembly());
               let finalSourceFallback=[];
-              if(task.reconstruction!=='complete'&&visualPass===1&&finalCheck.issues.length){
+              if(task.reconstruction!=='complete'&&task.editableText===false&&finalCheck.issues.length){
                 finalSourceFallback=await restoreIssues(finalCheck.issues);
                 if(finalSourceFallback.length)finalCheck=await discardExactCopies(finalCheck);
               }
@@ -919,11 +974,22 @@ export function createLayeredImageService(h, overrides = {}) {
           if(task.completionPolicy==='practical'){task.completeness.practicalAccepted=task.elements.filter(e=>e.enabled).every(e=>e.status==='complete'&&e.contentFile&&e.bounds)&&task.elements.some(e=>e.enabled&&e.type==='background');task.completeness.target=.9;task.completeness.approximate=true;task.completeness.fallbackGroups=task.elements.filter(e=>e.enabled&&(e.sourceFallbackGroup||e.typographyKind||!e.nativeText&&e.type==='text')).map(e=>({id:e.id,name:e.name,reason:e.sourceGlyphReason||'保留原图字形'}));task.warnings.push('按实用拆分目标交付；复杂排版、装饰和微字可按原图分组保留，未声明100%独立或全部文字可编辑。');}
           if(!layeredDeliveryAccepted(task)){const reasons=[...(task.assemblyCheck?.remainingIssues||[]).map(i=>(task.elements.find(e=>e.id===i.id)?.name||'图像内容')+'：'+i.reason),...(task.assemblyCheck?.incompleteRegions||[]).map(i=>i.error),task.assemblyCheck?.error].filter(Boolean);const error=new Error('图层与预览已保存；'+(reasons.length?reasons.slice(0,3).join('；'):'还有未完成的内容或文件结构检查')+'。本轮已停止重复核验。');error.code='LAYER_VERIFICATION_PENDING';throw error;}
         }
+        if(task.completionPolicy!=='practical'&&task.assemblyCheck?.verified===false){
+          const error=new Error('图层已保存，画面核验仍有差异；已保留可编辑文字和具体问题，停止重复处理。');
+          error.code='LAYER_VERIFICATION_PENDING';throw error;
+        }
         task.preview = manifest.preview; task.status = 'ready'; task.stage = 'complete'; task.progress = 100;
         task.message = task.completionPolicy==='practical'?'实用拆分已准备，可导出 AI、PSD 或 SVG；原图分组保留项已记录':'独立图层已准备，可导出 AI、PSD 或 SVG；自动处理说明已保存';
         if (hasBlockingLayerQuality(task.quality)) {
           throw new Error('图层结构检查失败：'+task.quality.issues.filter(i=>['error','review'].includes(i.severity)).map(i=>i.message||i.code).join('；'));
         }
+  }
+  async function cropElement(e,signal){
+    const signature=hash(await readFile(e.file));
+    if(e.cropSignature===signature&&e.bounds&&e.contentFile&&await exists(e.contentFile))return e.cropResult;
+    const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);
+    e.bounds=crop.bounds;e.cropResult=crop;e.cropSignature=signature;e.assetTime=(await stat(e.contentFile)).mtimeMs;
+    return crop;
   }
   async function executeRun(task, settings, signal) {
         if(task.reconstruction==='complete'){
@@ -941,7 +1007,7 @@ export function createLayeredImageService(h, overrides = {}) {
             await recoverLocal(task, e.name, async () => {
               await extract(task, e, settings, signal);
               e.contentFile = join(task.directory, 'layers', e.id + '-' + safeImageName(e.name + '.png'));
-              const crop = await pixel({ operation: 'crop-layer', input: e.file, output: e.contentFile }, signal); e.bounds = crop.bounds;
+              const crop = await cropElement(e,signal);
               if(e.extractionMode==='photo' && (crop.width!==undefined && (crop.width!==e.width || crop.height!==e.height || crop.alphaMin!==255))) throw new Error('完整照片的矩形边界或不透明背景校验失败：'+e.name);
               e.assetTime = (await stat(e.contentFile)).mtimeMs;
             }, signal, () => e.requestState !== 'unknown');
@@ -968,11 +1034,24 @@ export function createLayeredImageService(h, overrides = {}) {
               task.materialOwnershipKey=key;
             }
           }
+          for(const e of order.filter(e=>e.enabled&&e.extractionMode==='photo'&&e.status==='complete')){
+            const owned=await pixel({operation:'photo-owned-overlays',input:task.source,output:e.file,element:e,elements:task.elements},signal);
+            e.overlayOwners=owned.owned||[];e.extractionEngine=owned.engine;
+            for(const id of e.overlayOwners){const n=task.elements.find(n=>n.id===id);if(n?.graphicKind==='flat'&&!n.sourceShapeFallback){const c=await pixel({operation:'crop-layer',input:n.file,output:n.contentFile},signal);n.bounds=c.bounds;n.extractionEngine='source-pixels-model-matte';}}
+            const crop=await pixel({operation:'crop-layer',input:e.file,output:e.contentFile},signal);e.bounds=crop.bounds;
+          }
           for(const e of order.filter(e=>e.type==='background'))await processElement(e);
         }else for(const e of order)await processElement(e);
         const failed = order.filter(e => e.status !== 'complete');
         if (failed.length) throw new Error('已保存 '+done+'/'+order.length+' 个图层；以下步骤无法自动完成：'+failed.map(e => e.name+'：'+e.error).join('；').slice(0,1000));
-        await validateAssembly(task,settings,signal,order);
+        try { await validateAssembly(task,settings,signal,order); }
+        catch(error){
+          signal.throwIfAborted();
+          if(error.code!=='LAYER_VERIFICATION_PENDING'||task.autoExportFormat!=='psd'||task.splitMode==='painting'||!canExportPsdDraft(task))throw error;
+          task.status='running';task.stage='export';task.message='核验发现问题，正在保存未完成的 PSD 草稿…';await save(task);
+          await recoverLocal(task,'保存 PSD 草稿',()=>exportArtifact(task,'psd',signal,task.openAfterExport,true),signal);
+          return;
+        }
         if (task.autoExportFormat) {
           signal.throwIfAborted(); task.status = 'running'; task.stage = 'export'; task.message = '正在自动导出 ' + task.autoExportFormat.toUpperCase() + '…'; await save(task);
           await recoverLocal(task, '导出文件', () => exportArtifact(task, task.autoExportFormat, signal, task.openAfterExport), signal);
@@ -1112,7 +1191,13 @@ export function createLayeredImageService(h, overrides = {}) {
       const controller=new AbortController();preparing.set(task.directory,controller);
       let settings;
       task.status='running';task.stage='preparing';task.error='';task.message='正在准备原任务，已有图层和高清分区会复用';await save(task);
-      try { await refreshCompleteSourceText(task,controller.signal);await refreshCompleteMaterialGeometry(task,controller.signal);settings = await prepareRun(task, body,controller.signal); }
+      try {
+        if(body.recoverSavedLayers===true){
+          const candidates=task.elements.filter(e=>e.type==='image'&&e.status==='failed');
+          const recovered=await pixel({operation:'recover-saved-layers',directory:task.directory,width:task.width,height:task.height,elements:candidates},controller.signal);
+          task.restoredLayerFiles={...(task.restoredLayerFiles||{}),...Object.fromEntries((recovered.layers||[]).filter(r=>isPathWithin(task.directory,r.file)).map(r=>[r.id,r.file]))};
+        }
+        await refreshCompleteSourceText(task,controller.signal);await refreshCompleteMaterialGeometry(task,controller.signal);settings = await prepareRun(task, body,controller.signal); }
       catch(error){task.status=controller.signal.aborted?'cancelled':'failed';task.stage=task.status==='cancelled'?'cancelled':'error';task.error=controller.signal.aborted?'':String(error.message||error);task.message=task.error||'已取消准备，成功素材保留';await save(task);throw error;}
       finally { preparing.delete(task.directory); }
       start(task, signal => executeRun(task, settings, signal));
@@ -1128,12 +1213,14 @@ export function createLayeredImageService(h, overrides = {}) {
     async export(body) {
       const task = await load(body, body.id); ensureIdle(task);
       const draft=body.draft===true;
+      const recoverSavedLayers=body.recoverSavedLayers===true;
+      if(recoverSavedLayers&&(!draft||body.format!=='psd'||task.splitMode==='painting'))throw new Error('已保存素材恢复只支持非绘画任务的 PSD 草稿');
       if(body.reconstructedBackground===true&&!draft)throw new Error('模型补画背景只能作为草稿导出');
-      if(draft&&(body.format!=='psd'||task.splitMode!=='painting'||task.sourceFidelity?.verified!==true||task.paintabilityCheck?.verified!==false))throw new Error('当前任务不能导出保留原貌的PSD草稿');
+      if(draft&&(body.format!=='psd'||(!recoverSavedLayers&&!canExportPsdDraft(task))))throw new Error('当前任务不能导出 PSD 草稿');
       task.quality=automaticLayerQuality(task.quality);
-      if (hasBlockingLayerQuality(task.quality)) throw new Error('图层结构存在无效数据，无法导出，请重新分析');
+      if (!recoverSavedLayers&&hasBlockingLayerQuality(task.quality)) throw new Error('图层结构存在无效数据，无法导出，请重新分析');
       if (!['ai', 'psd', 'svg'].includes(body.format)) throw new Error('请选择 AI、PSD 或 SVG 格式');
-      if (!task.elements.length || task.elements.some(e => e.enabled && (e.status !== 'complete' || !e.file))) throw new Error('请先完成所有已选图层的提取');
+      if (!task.elements.length || (!recoverSavedLayers&&task.elements.some(e => e.enabled && (e.status !== 'complete' || !e.file)))) throw new Error('请先完成所有已选图层的提取');
       task.status = 'running'; task.stage = 'export'; task.progress = 10; task.error = ''; task.message = '正在生成 ' + body.format.toUpperCase() + ' 文件…';
       start(task, async signal => {
         if(!draft&&task.reconstruction==='complete'&&(task.textTruthVersion!==4||task.materialGeometryTruth!==1)&&task.analysisSource&&task.analysisStrategy==='dense'&&ctx.llm?.prepareCall){
@@ -1141,7 +1228,14 @@ export function createLayeredImageService(h, overrides = {}) {
           await refreshCompleteMaterialGeometry(task,signal);
           const settings=await prepareRun(task,{...body,engine:task.engine,autoExportFormat:'',maxImageRequests:task.maxImageRequests},signal);await executeRun(task,settings,signal);
         }
-        await recoverLocal(task, '导出文件', () => exportArtifact(task, body.format, signal, body.openAfterExport === true,draft,body.reconstructedBackground===true), signal);
+        let recovery=null;
+        if(recoverSavedLayers){
+          const result=await pixel({operation:'recover-saved-layers',directory:task.directory,width:task.width,height:task.height,elements:task.elements},signal);
+          const elements=(result.layers||[]).map(row=>{const e=task.elements.find(x=>x.id===row.id);if(!e||!isPathWithin(task.directory,row.file)||!isPathWithin(task.directory,row.contentFile))throw new Error('恢复素材路径无效');return {...e,...row,type:e.type==='background'?'background':'image',nativeText:false,enabled:true,status:'complete'};});
+          if(elements.length<2||!elements.some(e=>e.type==='background'))throw new Error('已保存素材不足以恢复 PSD 草稿，原任务和素材仍保留');
+          recovery={elements,missing:result.missing||[]};
+        }
+        await recoverLocal(task, '导出文件', () => exportArtifact(task, body.format, signal, body.openAfterExport === true,draft,body.reconstructedBackground===true,recovery), signal);
       });
       return present(task);
     },

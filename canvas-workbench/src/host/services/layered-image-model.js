@@ -48,6 +48,7 @@ export function normalizeLayerElements(raw, width, height, { normalized = false 
       ...(b.contentUncertain===true?{contentUncertain:true}:{}),
       ...(b.useOriginalRegion===true?{useOriginalRegion:true}:{}),
       ...(b.sourceShapeFallback===true?{sourceShapeFallback:true}:{}),
+      ...((Number.isFinite(b.surfaceRadius)||b.sourceShapeFallback&&Number.isFinite(b.radius))?{surfaceRadius:bounded(Number(b.surfaceRadius??b.radius),0,Math.min(width,height)/2,0)}:{}),
       ...(b.sourceFallbackGroup===true?{sourceFallbackGroup:true,sourceGlyphReason:String(b.sourceGlyphReason||'实用拆分保留原图小区域').slice(0,500)}:{}),
       ...(b.forceSourceCutout===true?{forceSourceCutout:true}:{}),
       ...(b.forceModelCutout===true?{forceModelCutout:true}:{}),
@@ -138,6 +139,7 @@ export async function analyzeLayeredImagePart(ctx, uploaded, body, width, height
       + '。重新检查原图，输出完整合法JSON；每个前景必须包含数值x,y,width,height，width和height均大于0。不得用缺失字段冒充整幅画布。' : system;
     if(body.structureOnly)instruction+='\n本轮只规划大结构：只输出image/shape/background，最多24项；普通文字和价格会在下一阶段逐区识别，本轮严禁抄录它们。依据实际画面的独立主体、插图和照片面板规划image；description每项不超过100字，分类依据不超过60字。把带装饰文字的完整宣传主视觉保留为图像，但不要将整张含多种可编辑内容的图片作为一个image。';
     if(body.reconstruction==='complete')instruction+='\n本任务是完整重建，覆盖上面的保守合并规则：严禁把含普通文字、商品和背景的宣传主视觉合并成image。大幅摄影中的产品/水果/手部组合提成透明主体，普通标题、正文、价格逐行独立；特殊书法/装饰字可作为单独透明graphic，必须说明准确文字且紧贴字形，不含周围商品/背景，并填foregroundColors列出字形/标识的实际前景色HEX（不含底色）。可独立移动且有完整轮廓的物件分别规划；物件上的印刷字随物件保留，交织组合按实际遮挡与可恢复程度决定是否合并。全部线条、标签底框和色块独立shape；复杂渐变是背景，不得覆盖或合并其内部元素。背景描述仅包含底色/渐变/台面/环境，不含任何商品、文字或独立形状。只输出真实可见元素，尽量拆全。';
+    if(body.reconstruction==='complete')instruction+='\n以人工设计排版的编辑逻辑决定归属：先识别独立照片面板及其实际边界，照片里的连续场景默认是完整摄影素材，不能因为里面有产品就强行抠出。照片上叠加的编号、标题、底框、示意箭头分别独立，明确frontOf和occludedBy；实际印在物件上的字不重复拆出。没有照片边界、直接放在版面上的产品则作为带接触阴影的透明主体。先安排背景、照片/主体、底框、装饰、文字的真实叠放关系，不按固定行业模板或固定数量拆层；不同内容的顺序以原图为准。为有遮挡的下层描述hiddenContent，只补原图不可见区域，禁止改变可见像素；不要将独立上层的字、箭头或轮廓残留在下层。';
     if(body.reconstruction==='complete'&&body.structureOnly)instruction+='本轮不输出任何手写字、艺术字、标题文字图像，它们由下一步文字识别统一拥有；只规划真实商品、环境、独立图形和形状，避免整组艺术字与逐字图层重复。';
     if(body.localOnly)instruction+='\n本任务禁止生图，必须保留原始照片、插图、宣传主视觉的实际像素。识别准确矩形范围供本地裁切，商品组合仍记录product但描述需含完整可见背景和阴影；不要提出重绘、补造商品或重新设计。普通排版文字仍独立。';
     if(body.splitMode==='detailed')instruction+='\n精细拆分流程：先判断每个区域的制作路径，再建立元素清单。普通字即使带简单描边、阴影、斜体也优先text，不能仅因有装饰就整体转image；description同时记录描边/阴影等效果，现有导出器不支持的效果明确记录近似，不能静默省略；真正无法以现有原生文字复现的字标才单独graphic并说明原因。边框、标签底形、线条分开；原生solid shape只表达可证实的单色闭合形状，渐变/纹理需记录实际色彩和方向，当前不支持的原生效果标成独立图像并说明近似，不假装原生渐变。照片面板须有真实边界证据，连续场景中的商品与背景分离。遮挡不能按类别或生成先后排序：有明确遮挡时给元素添加frontOf:[被它遮住的元素id]或occludedBy:[遮住它的元素id]，只引用本轮清单中真实参与输出的id，不给普通文字或尚未识别的id编造关联。交错遮挡拆成共享sourceCompositeId的前后子层，各自定位真实位置，禁止形成循环。坐标框贴合可见内容及用户要求保留的阴影。每张图独立判断，禁止固化菜单品名、价格、块数或上次任务布局。';

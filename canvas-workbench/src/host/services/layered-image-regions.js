@@ -8,7 +8,7 @@ import {splitCompleteComposites} from './layered-composites.js';
 /** A whole-menu layout is too coarse to crop a 70px cup. Recheck its complete
  * silhouette in local pixel context before extraction or paid reconstruction. */
 export async function refineLayerSourceRegions(ctx,task,pixel,signal){
- const elements=await splitCompleteComposites(ctx,task,task.elements,pixel,signal),candidates=elements.filter(e=>e.enabled&&e.type==='image'&&!e.typographyKind&&e.geometrySource!=='source-composite-refinement'&&(e.visualKind==='product'||task.reconstruction==='complete'&&e.visualKind==='graphic'&&!/文字|书法|标题|标识|logo|印章/.test(e.name))&&!e.geometryLocked&&!e.sourceParentId&&(task.reconstruction==='complete'||e.width*e.height<task.width*task.height*.05));
+ const elements=await splitCompleteComposites(ctx,task,task.elements,pixel,signal),candidates=elements.filter(e=>e.enabled&&e.type==='image'&&!e.typographyKind&&e.geometrySource!=='source-composite-refinement'&&(e.visualKind==='product'||task.reconstruction==='complete'&&e.visualKind==='graphic'&&e.graphicKind!=='flat'&&!/文字|书法|标题|标识|logo|印章/.test(e.name))&&!e.geometryLocked&&!e.sourceParentId&&(task.reconstruction==='complete'||e.width*e.height<task.width*task.height*.05));
  if(!candidates.length)return {elements,version:2,warnings:[]};
  const dir=join(task.directory,'analysis','image-regions');await mkdir(dir,{recursive:true});const warnings=[];
  const batches=[];for(let at=0;at<candidates.length;at+=4)batches.push({batch:candidates.slice(at,at+4),at:String(at)});

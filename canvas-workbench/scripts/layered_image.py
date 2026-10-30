@@ -296,6 +296,41 @@ def background_plate(spec):
     original, generated = load(spec['source']), load(spec['input'])
     if original.size != generated.size:
         raise ValueError('背景补全与原图尺寸不一致')
+    if spec.get('preserveVisible'):
+        # Model reconstruction owns only independently removed image/shape
+        # footprints. Keep visible source background, including its lighting.
+        from refine_layered_text import clean_background
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            cleaned = str(Path(directory) / 'clean.png')
+            import cv2,numpy as np
+            from infer_text_style import pixel_foreground
+            ink_mask=Image.new('L',original.size)
+            for e in spec['elements']:
+                if not e.get('enabled',True) or not e.get('nativeText'):continue
+                b=e.get('recognitionBounds') or e
+                box=(max(0,int(b['x'])-4),max(0,int(b['y'])-4),min(original.width,int(b['x']+b['width'])+4),min(original.height,int(b['y']+b['height'])+4))
+                fg=pixel_foreground(original,box,e.get('sourceTextColor') or e.get('color'))
+                if fg:
+                    tile=fg['mask'].resize((max(1,round(fg['mask'].width/fg['sx'])),max(1,round(fg['mask'].height/fg['sy']))))
+                    patch=Image.new('L',original.size);patch.paste(tile,(round(fg['left']),round(fg['top'])));ink_mask=ImageChops.lighter(ink_mask,patch)
+            base=Image.fromarray(cv2.inpaint(np.array(original.convert('RGB')),np.array(ink_mask.filter(ImageFilter.MaxFilter(7))),5,cv2.INPAINT_NS)).convert('RGBA')
+            result={'issues':[]}
+            mask = Image.new('L', original.size, 0)
+            for e in spec['elements']:
+                if not e.get('enabled', True) or e['type'] not in ('image','shape'): continue
+                if e.get('typographyKind'): continue
+                path = e.get('file')
+                if path and Path(path).is_file():
+                    layer = load(path)
+                    if layer.size == original.size:
+                        mask = ImageChops.lighter(mask,layer.getchannel('A'))
+                        continue
+                ImageDraw.Draw(mask).rectangle((e['x'],e['y'],e['x']+e['width']-1,e['y']+e['height']-1),fill=255)
+            base = Image.composite(generated,base,mask)
+            save(base,spec['output'])
+            return {**info(base),'engine':'source-visible-model-hidden-background',
+                'sourceBackgroundPixels':mask.histogram()[0],'issues':result.get('issues',[])}
     # Even feathered source/model mixing creates visible rectangular tonal
     # boundaries on a gradient or tabletop. Never paste the text-bearing source
     # back into a completed plate. Exact flat artwork has its separate local
@@ -457,6 +492,32 @@ def preserve_flat_canvas_margin(spec):
 
 def run(spec):
     op = spec.get('operation', 'inspect')
+    if op == 'recover-saved-layers':
+        import hashlib
+        root=Path(spec['directory']).resolve(); width=int(spec['width']); height=int(spec['height'])
+        def digest(im): return hashlib.sha256(im.tobytes()).digest()
+        rows=[]; missing=[]
+        for e in spec['elements']:
+            if not e.get('enabled', True): continue
+            ident=e['id']
+            if not ident or '/' in ident or '\\' in ident or ident in ('.','..'): raise ValueError('图层编号无效')
+            crops=list((root/'layers').glob(ident+'-*.png'))
+            if len(crops)!=1: missing.append(ident);continue
+            if not crops[0].resolve().is_relative_to(root):raise ValueError('恢复图层路径超出任务目录')
+            crop=load(crops[0]);expected=digest(crop);matches=[]
+            for path in (root/'assets').glob(ident+'-*.png'):
+                try:
+                    if not path.resolve().is_relative_to(root):continue
+                    im=load(path)
+                    if im.size!=(width,height):continue
+                    box=im.getchannel('A').point(lambda a:255 if a>=4 else 0).getbbox()
+                    if box and (box[2]-box[0],box[3]-box[1])==crop.size and digest(im.crop(box))==expected:
+                        matches.append((path,box))
+                except (OSError,ValueError):continue
+            if not matches or len({tuple(box) for _,box in matches})!=1:missing.append(ident);continue
+            path,box=matches[0]
+            rows.append({'id':ident,'file':str(path),'contentFile':str(crops[0]),'bounds':{'x':box[0],'y':box[1],'width':crop.width,'height':crop.height}})
+        return {'layers':rows,'missing':missing}
     if op == 'split-flat-paint-background': return split_flat_paint_background(spec)
     if op == 'painting-background-correction':
         import numpy as np
@@ -582,7 +643,100 @@ def run(spec):
     if op == 'source-alpha-transfer':
         source=load(spec['source']);candidate=load(spec['input'])
         if source.size!=candidate.size:raise ValueError('模型蒙版与原图未对齐，未替换原图像素')
-        source.putalpha(candidate.getchannel('A'));save(source,spec['output']);return {'engine':'source-pixels-model-alpha',**info(source)}
+        source.putalpha(candidate.getchannel('A').point(lambda v:255 if v>=16 else 0) if spec.get('binary') else candidate.getchannel('A'));save(source,spec['output']);return {'engine':'source-pixels-model-alpha',**info(source)}
+    if op == 'photo-owned-overlays':
+        import cv2,numpy as np
+        e=spec['element'];source=load(spec['input']);x,y,w,h=[int(e[k]) for k in ('x','y','width','height')]
+        box=(x,y,x+w,y+h);mask=Image.new('L',(w,h));owned=[]
+        for n in spec['elements']:
+            if not n.get('enabled',True) or n['id']==e['id'] or n['type']=='background':continue
+            # Only independent objects above this photo own pixels here.
+            # A containing rectangle alone is not evidence of an overlay.
+            if n.get('embeddedInMaterial') or n.get('z',1)<=e.get('z',0):continue
+            if not(x<=n['x'] and y<=n['y'] and n['x']+n['width']<=x+w and n['y']+n['height']<=y+h):continue
+            if n.get('extractionMode')=='photo':continue
+            path=n.get('file')
+            if not path or not Path(path).is_file():continue
+            layer=load(path)
+            if layer.size!=source.size:continue
+            alpha=layer.getchannel('A').crop(box)
+            if n.get('graphicKind')=='flat' and not n.get('sourceShapeFallback'):
+                # Lock visible decoration pixels to the source. The model only
+                # supplies a matte, not a replacement arrow or symbol.
+                full=layer.getchannel('A').point(lambda v:255 if v>=16 else 0)
+                restored=source.copy();restored.putalpha(full);save(restored,path)
+                alpha=full.crop(box)
+            mask=ImageChops.lighter(mask,alpha);owned.append(n['id'])
+        tile=source.crop(box)
+        if owned:tile=Image.fromarray(cv2.inpaint(np.array(tile.convert('RGB')),np.array(mask.point(lambda v:255 if v>=250 else 0)),5,cv2.INPAINT_NS)).convert('RGBA')
+        out=Image.new('RGBA',source.size);out.paste(tile,(x,y));save(out,spec['output']);return {**info(out),'owned':owned,'engine':'source-photo-owned-overlays'}
+    if op == 'source-surface':
+        # Keep the original gradient/translucent card appearance and remove
+        # owned text locally. This is a raster surface, never a solid vector.
+        import re
+        e=spec['element'];w,h=int(e['width']),int(e['height'])
+        name=e.get('name','')+' '+e.get('description','')
+        radius=e.get('surfaceRadius',e.get('radius',0))
+        if e['type']!='shape' and 'surfaceRadius' not in e:
+            if e.get('graphicKind')!='flat':return {'eligible':False}
+            if re.search(r'圆底|渐变圆|圆形|circle',name,re.I) and .85<w/max(1,h)<1.15:radius=min(w,h)/2
+            elif re.search(r'胶囊|capsule|pill|标签底形|标签底框',name,re.I) and w>h*1.5:radius=h/2
+            else:return {'eligible':False}
+        source=load(spec['input']);x,y=int(e['x']),int(e['y']);tile=source.crop((x,y,x+w,y+h))
+        mask=Image.new('L',(w,h),0);large_mask=Image.new('L',(w,h),0);text_rects=Image.new('L',(w,h),0)
+        from infer_text_style import pixel_foreground
+        for t in spec.get('elements',[]):
+            if not t.get('enabled',True) or t.get('type')!='text':continue
+            b=t.get('recognitionBounds') or t
+            if not(x<=b['x'] and y<=b['y'] and b['x']+b['width']<=x+w and b['y']+b['height']<=y+h):continue
+            box=(max(x,int(b['x'])-2),max(y,int(b['y'])-2),min(x+w,int(b['x']+b['width'])+2),min(y+h,int(b['y']+b['height'])+2))
+            ImageDraw.Draw(text_rects).rectangle((box[0]-x,box[1]-y,box[2]-x-1,box[3]-y-1),fill=255)
+            fg=pixel_foreground(source,box,t.get('sourceTextColor') or t.get('color'))
+            if not fg:continue
+            ink=fg['mask'].resize((max(1,round(fg['mask'].width/fg['sx'])),max(1,round(fg['mask'].height/fg['sy']))))
+            patch=Image.new('L',(w,h));patch.paste(ink,(round(fg['left'])-x,round(fg['top'])-y));mask=ImageChops.lighter(mask,patch)
+        # A card is a complete surface below its owned photos/icons, not a
+        # second flattened copy of those objects. Only higher-z containment
+        # supplies removal evidence; adjacent/background objects stay intact.
+        for n in spec.get('elements',[]):
+            if not n.get('enabled',True) or n['id']==e['id'] or n['type'] in ('text','background') or n.get('embeddedInMaterial'):continue
+            if n.get('z',0)<=e.get('z',0):continue
+            if n['x']>=x+w or n['y']>=y+h or n['x']+n['width']<=x or n['y']+n['height']<=y:continue
+            if n['width']*n['height']>=w*h*.98:continue
+            target=large_mask if n.get('extractionMode')=='photo' and n['width']*n['height']>w*h*.12 else mask
+            ImageDraw.Draw(target).rectangle((n['x']-x,n['y']-y,n['x']+n['width']-x-1,n['y']+n['height']-y-1),fill=255)
+        if large_mask.getbbox():mask=ImageChops.lighter(mask,text_rects)
+        if mask.getbbox() or large_mask.getbbox():
+            import cv2,numpy as np
+            rgb=np.array(tile.convert('RGB'));m=np.array(mask.filter(ImageFilter.MaxFilter(7)));large=np.array(large_mask)
+            if large_mask.getbbox():
+                # Large covered card interiors need a smooth surface, not
+                # texture cloned from the photo. Fit only exposed card pixels.
+                yy,xx=np.mgrid[:h,:w];valid=(m==0)&(large==0)&(xx>4)&(xx<w-5)&(yy>4)&(yy<h-5)
+                if radius:
+                    dx=np.maximum(np.maximum(radius-xx,xx-(w-1-radius)),0);dy=np.maximum(np.maximum(radius-yy,yy-(h-1-radius)),0)
+                    valid &= dx*dx+dy*dy<=max(1,radius-2)**2
+                ys,xs=np.where(valid)
+                if len(xs)<16:raise ValueError('底框没有足够可见表面，不能把上层照片当作底框')
+                step=max(1,len(xs)//5000);xs,ys=xs[::step],ys[::step]
+                design=np.column_stack((np.ones(len(xs)),xs/max(1,w),ys/max(1,h)))
+                coef=np.linalg.lstsq(design,rgb[ys,xs].astype(float),rcond=None)[0]
+                field=coef[0]+xx[...,None]/max(1,w)*coef[1]+yy[...,None]/max(1,h)*coef[2]
+                rgb[large>0]=np.rint(np.clip(field[large>0],0,255)).astype('uint8')
+            if np.any(m):
+                rgb=cv2.inpaint(rgb,m,5,cv2.INPAINT_NS)
+                if large_mask.getbbox():
+                    # Smooth the removed label regions against their actual
+                    # boundary colours, leaving every unmasked gradient pixel
+                    # intact. Filling the whole card would flatten its design.
+                    selected=m>0;field=rgb.astype('float32')
+                    for _ in range(320):
+                        smooth=cv2.blur(field,(3,3));field[selected]=smooth[selected]
+                    rgb[selected]=np.rint(np.clip(field[selected],0,255)).astype('uint8')
+            tile=Image.fromarray(rgb).convert('RGBA')
+        alpha=Image.new('L',(w*4,h*4));ImageDraw.Draw(alpha).rounded_rectangle((0,-radius*4 if y==0 else 0,w*4-1,h*4-1),radius=max(0,radius*4),fill=255)
+        tile.putalpha(alpha.resize((w,h),Image.Resampling.LANCZOS));out=Image.new('RGBA',source.size);out.paste(tile,(x,y));save(out,spec['output'])
+        return {'eligible':True,'engine':'source-surface-text-cleaned','radius':radius,**info(out)}
     if op == 'graphic-cutout':
         source=load(spec['input']);e=spec['element'];colors=e.get('foregroundColors',[])
         if not colors:return {'eligible':False}

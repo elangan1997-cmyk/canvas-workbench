@@ -37,3 +37,8 @@ test('excludes packaging outside selection, rotated text and unmatched OCR conte
   assert.equal(refineTextGeometry([{ ...block, rotation: 15 }], [line]).refinedCount, 0);
   assert.equal(refineTextGeometry([block], [{ ...line, text: '不相关文字' }]).refinedCount, 0);
 });
+
+test('short badge OCR fragments cannot shrink a complete model number',()=>{
+ const block={text:'02',x:53,y:1214,width:49,height:35};
+ assert.deepEqual(refineTextGeometry([block],[{text:'02',x:88,y:1238,width:21,height:16}],[],{minLength:2}).blocks,[block]);
+});

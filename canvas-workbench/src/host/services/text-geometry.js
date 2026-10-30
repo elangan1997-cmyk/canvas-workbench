@@ -27,7 +27,7 @@ export function refineTextGeometry(blocks, lines, selections = [], { minLength =
       const value = compact(line.text);
       const nearby = Math.abs(line.y - block.y) <= Math.max(12, Math.min(Number(block.height || 0), Number(line.height || 0)) * .8);
       const matches = text.length < 3 ? value === text : value.includes(text) || similarLine(value, text);
-      return nearby && matches && intersects({ ...block, y: line.y, height: line.height }, line);
+      return nearby && matches && (text.length>3 || line.width>=block.width*.6 && line.height>=block.height*.6 && line.width<=block.width*1.25 && line.height<=block.height*1.25) && intersects({ ...block, y: line.y, height: line.height }, line);
     }).sort((a, b) => Number(!compact(a.text).includes(text)) - Number(!compact(b.text).includes(text)) || Math.abs(a.y - block.y) - Math.abs(b.y - block.y));
     const line = candidates[0];
     if (!line) return block;

@@ -82,7 +82,7 @@ export function layerTextConflicts(elements,lines) {
     return prior[b.length]<=2;
   };
   return elements.filter(e=>e.type==='text'&&e.enabled&&e.textMode!=='image').flatMap(e=>{
-    const candidate=lines.filter(l=>l.confidence>=90 && compact(l.text)!==compact(e.text) && close(compact(l.text),compact(e.text)) &&
+    const candidate=lines.filter(l=>l.confidence>=90 && compact(l.text)!==compact(e.text) && !compact(l.text).includes(compact(e.text)) && close(compact(l.text),compact(e.text)) &&
       Math.abs(l.y-e.y)<=Math.max(e.height,l.height)*.35 && Math.max(0,Math.min(l.x+l.width,e.x+e.width)-Math.max(l.x,e.x))>=Math.min(l.width,e.width)*.8)
       .sort((a,b)=>Math.abs(a.y-e.y)-Math.abs(b.y-e.y))[0];
     return candidate?[{id:e.id,text:e.text,ocrText:candidate.text,confidence:candidate.confidence,x:candidate.x,y:candidate.y,width:candidate.width,height:candidate.height}]:[];
@@ -121,6 +121,15 @@ export function partitionReadbackTypography(elements,checked,fontPolicy='substit
 /** OCR supplies geometry, while the selected chat model owns text content and object semantics. */
 export async function calibrateLayeredAnalysis(h, task, options, signal) {
   let elements = splitLayerTextLines(task.elements), warnings = [], issues = [], refinedCount = 0;
+  // Undo older OCR row-merging corrections before recalibration. Adjacent
+  // badge numbers must not become part of an independently recognised label.
+  try {
+    const prior=JSON.parse(await readFile(join(task.directory,'text-content-check.json'),'utf8'));
+    for(const e of elements){
+      const conflict=prior.conflicts?.find(c=>c.id===e.id),correction=prior.corrections?.find(c=>c.id===e.id);
+      if(conflict&&correction&&e.text===correction.text&&correction.text!==conflict.text&&correction.text.includes(conflict.text))e.text=conflict.text;
+    }
+  }catch{}
   const unresolvedContent=new Set(); let ocrLines=[];
   try {
     const ocrName=task.reconstruction==='complete'?'local-ocr-original-'+createHash('sha256').update(await readFile(task.source)).digest('hex').slice(0,12)+'.json':'local-ocr.json';

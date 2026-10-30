@@ -79,3 +79,8 @@ r=inspect_structure({'input':sys.argv[1],'elements':[p]});assert r['elements'][0
 print('PASS')`,source],{cwd:new URL('../..',import.meta.url),encoding:'utf8'});
   assert.equal(check.status,0,check.stdout+check.stderr);
 });
+
+test('OCR must not prefix an adjacent badge number to a recognised label',()=>{
+ const elements=[{id:'label',type:'text',enabled:true,text:'滤材挤得太密',x:145,y:1216,width:184,height:31}];
+ assert.deepEqual(layerTextConflicts(elements,[{text:'02 滤材挤得太密',confidence:99,x:145,y:1216,width:184,height:31}]),[]);
+});

@@ -3,6 +3,9 @@
 export function completeLayerPlan(elements){
  const plan=elements.map(raw=>{
   const e={...raw};
+  if(e.type==='text'&&e.typographyKind==='display'&&e.nativeText&&e.fontAvailable&&e.textFit&&Number(e.styleConfidence)>=.75){
+   delete e.typographyKind;e.classificationReason='原图字形与已安装字体匹配，保留可编辑文字';
+  }
   if(e.type==='text'&&['handwriting','display'].includes(e.typographyKind)){
    e.type='image';e.visualKind='graphic';e.nativeText=false;e.foregroundColors=[e.color||'#111111'];
    e.description='独立装饰字形：'+e.text+'；保持原笔画，不含底色、商品和其他排版文字';e.classificationReason='视觉模型确认特殊书法/艺术字，原字形独立透明提取';

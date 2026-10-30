@@ -117,3 +117,9 @@ test('practical layout grouping expands to whole intersected words and leaves se
  const rows=[{id:'a',type:'text',enabled:true,x:10,y:10,width:20,height:10},{id:'b',type:'text',enabled:true,x:20,y:10,width:20,height:10},{id:'c',type:'text',enabled:true,x:39,y:10,width:15,height:10},{id:'price',type:'text',enabled:true,x:80,y:10,width:10,height:10}];
  const groups=practicalLayoutGroups(rows,[{id:'a',otherId:'b',code:'text-overlap'}],100,100);assert.equal(groups.length,1);assert.deepEqual(groups[0].ids,['a','b','c']);assert.ok(groups[0].x+groups[0].width<80);
 });
+
+test('a confidently fitted display title stays editable while real calligraphy remains artwork',()=>{
+ const base={id:'title',type:'text',enabled:true,text:'标题',nativeText:true,fontAvailable:true,textFit:{fontSize:90},styleConfidence:.85};
+ const rows=completeLayerPlan([{...base,typographyKind:'display'},{...base,id:'calligraphy',typographyKind:'handwriting'}]);
+ assert.equal(rows[0].type,'text');assert.equal(rows[0].typographyKind,undefined);assert.equal(rows[1].type,'image');
+});

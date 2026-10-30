@@ -24,13 +24,15 @@ async function fixture(t, generation) {
     if (spec.operation === 'source-visible-details') return {eligible:false};
     if (spec.operation === 'split-flat-paint-background') return {eligible:false};
     if (spec.operation === 'source-alpha-transfer') return {engine:'source-pixels-model-alpha'};
+    if (spec.operation === 'shape-evidence') return {nativeEligible:true};
     if (spec.operation === 'text-colors') return {colors:[]};
+    if (spec.operation === 'photo-owned-overlays') return {owned:[],engine:'source-photo-rectangle'};
     if (spec.operation === 'matte-quality') return {accepted:true};
     if (spec.operation === 'text-material-ownership') return {candidates:[]};
     if (spec.operation === 'structure') return {elements:spec.elements,structureChanges:[]};
     if (spec.operation === 'render-structure') { await writeFile(spec.output,'local'); return {engine:spec.element.type==='shape'?'local-vector-shape':'source-photo-rectangle'}; }
     if (spec.operation === 'source-layout-plate') { await writeFile(spec.output,'source-layout');return {engine:'source-layout-plate'}; }
-    if (spec.operation === 'source-flat') return { eligible: false };
+    if (spec.operation === 'source-flat' || spec.operation === 'source-surface') return { eligible: false };
     if (spec.operation === 'inspect') {
       if (spec.output) await writeFile(spec.output, await readFile(spec.input));
       return { success: true, width: 4, height: 4, hasTransparency: true };
@@ -413,7 +415,7 @@ test('typed photos bypass image generation and matting; PSD shape layers retain 
  const jsx=buildLayeredIllustratorJsx({width:4,height:4,elements:result.elements,output:'/tmp/unused-shape.ai'});assert.match(jsx,/roundedRectangle/);assert.match(jsx,/sp\.stroked=false/);
 });
 
-test('dense assembled-picture readback restores a flagged native word locally and verifies the repaired preview',async t=>{
+test('visual discrepancies preserve native text instead of silently rasterizing it',async t=>{
  const f=await fixture(t),basePixel=f.overrides.pixel;let checks=0,sourceText=0;
  f.overrides.pixel=async spec=>{
   if(spec.operation==='source-layout-plate'){await writeFile(spec.output,'background');return {engine:'source-layout-plate'};}
@@ -423,10 +425,10 @@ test('dense assembled-picture readback restores a flagged native word locally an
  f.overrides.analyze=async()=>({analysisStrategy:'dense',elements:[{id:'bg',type:'background',name:'背景',z:-100},{id:'word',type:'text',text:'奶茶',name:'菜名',x:0,y:0,width:3,height:2,z:1,nativeText:true,fontAccepted:true}]});
  f.overrides.readback=async()=>({issues:++checks===1?[{id:'word',reason:'局部原字重影'}]:[]});
  const s=createLayeredImageService(f.h,f.overrides);const a=await s.analyze({imageData:png,provider:'test',model:'current'});await s.settled(a);
- await s.run({id:a.id});const result=await s.settled(a);assert.equal(result.status,'ready',result.error);assert.equal(checks,2);assert.equal(sourceText,2);assert.equal(result.elements.find(e=>e.id==='word').nativeText,false);assert.equal(f.generated.length,0);
+ await s.run({id:a.id});const result=await s.settled(a);assert.equal(result.status,'needs_review',result.error);assert.equal(checks,1);assert.equal(sourceText,0);assert.equal(result.elements.find(e=>e.id==='word').nativeText,true);assert.equal(f.generated.length,0);
 });
 
-test('newly exposed visual defects receive a second bounded local correction without another user retry',async t=>{
+test('visual discrepancies stop after one inspection while retaining all native text',async t=>{
  const f=await fixture(t),basePixel=f.overrides.pixel;let checks=0;
  f.overrides.pixel=async spec=>{
   if(spec.operation==='source-layout-plate'){await writeFile(spec.output,'background');return {engine:'source-layout-plate'};}
@@ -437,10 +439,10 @@ test('newly exposed visual defects receive a second bounded local correction wit
  f.overrides.analyze=async()=>({analysisStrategy:'dense',elements:[{id:'bg',type:'background',name:'背景'},...['word1','word2'].map((id,i)=>({id,type:'text',name:id,text:'奶茶',x:i*2,y:i*2,width:1,height:1,nativeText:true,fontAccepted:true}))]});
  f.overrides.readback=async()=>({issues:++checks===1?[{id:'word1',reason:'重影'}]:checks<4?[{id:'word2',reason:'缺字'}]:[]});
  const s=createLayeredImageService(f.h,f.overrides),created=await s.analyze({imageData:png,provider:'test',model:'current'});await s.settled(created);
- await s.run({id:created.id});const result=await s.settled(created);assert.equal(result.status,'ready',result.error);assert.equal(checks,4);assert.equal(result.assemblyCheck.verified,true);assert.equal(f.generated.length,0);assert.ok(result.elements.filter(e=>e.type==='text').every(e=>!e.nativeText));
+ await s.run({id:created.id});const result=await s.settled(created);assert.equal(result.status,'needs_review',result.error);assert.equal(checks,1);assert.equal(result.assemblyCheck.verified,false);assert.equal(f.generated.length,0);assert.ok(result.elements.filter(e=>e.type==='text').every(e=>e.nativeText));
 });
 
-test('the last readback defects are restored locally and proved against source pixels before exporting',async t=>{
+test('negative readback delivers a draft with actual editable PSD text and no extra generation',async t=>{
  const f=await fixture(t),base=f.overrides.pixel;let checks=0;
  const positions={w1:[0,0],w2:[2,0],w3:[0,2]};
  f.overrides.pixel=async spec=>{
@@ -454,9 +456,11 @@ test('the last readback defects are restored locally and proved against source p
  f.overrides.readback=async()=>({complete:true,issues:[{id:++checks===1?'w1':checks<4?'w2':'w3',reason:'错字'}]});
  const s=createLayeredImageService(f.h,f.overrides),a=await s.analyze({imageData:png,provider:'test',model:'current'});await s.settled(a);
  await s.run({id:a.id,autoExportFormat:'psd'});const task=await s.settled(a);
- assert.equal(task.status,'ready',task.error);assert.equal(checks,4,'final source proof needs no additional model or image request');
- assert.deepEqual(task.assemblyCheck.finalSourceFallback,['w3']);assert.equal(task.assemblyCheck.verified,true);
- assert.ok(task.elements.filter(e=>e.type==='text').every(e=>!e.nativeText));assert.equal(task.exports.length,1);assert.equal(f.generated.length,0);
+ assert.equal(task.status,'needs_review',task.error);assert.equal(checks,1);
+ assert.deepEqual(task.assemblyCheck.finalSourceFallback,[]);assert.equal(task.assemblyCheck.verified,false);
+ assert.ok(task.elements.filter(e=>e.type==='text').every(e=>e.nativeText));assert.equal(task.exports.length,1);assert.equal(f.generated.length,0);
+ const psd=readPsd(await readFile(task.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});
+ assert.equal(psd.children.filter(e=>e.text?.text==='字').length,3);assert.equal(task.exports[0].draft,true);
 });
 
 test('complete reconstruction repairs the native word instead of silently flattening it',async t=>{
@@ -579,6 +583,15 @@ test('detailed service persists an executable region plan and writes the actual 
  const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements()});let checks=0;f.overrides.readback=async()=>{checks++;return{complete:false,incompleteRegions:[{id:'r',error:'未定位的景物'}],issues:[]};};const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);await service.run({id:a.id,maxImageRequests:2});const task=await service.settled(a);assert.equal(task.status,'needs_review');assert.equal(checks,1);assert.ok(task.previewUrl);assert.match(task.error,/未定位的景物/);assert.doesNotMatch(task.error,/rasterText/);
  });
 
+ test('failed detailed verification automatically preserves a clearly labelled PSD draft without generating again',async t=>{
+ const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements()});let checks=0;f.overrides.readback=async()=>{checks++;return{complete:false,incompleteRegions:[{id:'r',error:'未定位的景物'}],issues:[]};};
+ const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);
+ await service.run({id:a.id,maxImageRequests:2,autoExportFormat:'psd'});let result=await service.settled(a);
+ assert.equal(result.status,'needs_review');assert.equal(checks,1);assert.equal(result.exports.length,1);assert.equal(result.exports[0].draft,true);assert.match(result.exports[0].name,/未完成草稿/);assert.match(result.error,/未定位的景物/);assert.equal(result.assemblyCheck.verified,false);assert.equal(f.generated.length,2);
+ const psd=readPsd(await readFile(result.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.equal(psd.children.length,2);
+ await service.export({id:a.id,format:'psd',draft:true});result=await service.settled(a);assert.equal(result.status,'needs_review');assert.equal(checks,1);assert.equal(f.generated.length,2);
+ });
+
  test('a saved false cutout flag and an omitted flag reuse the same returned asset without buying another image',async t=>{
  const f=await fixture(t);f.overrides.analyze=async()=>({elements:sampleElements()});f.overrides.readback=async()=>({complete:true,issues:[]});const service=createLayeredImageService(f.h,f.overrides);const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);await service.run({id:a.id,maxImageRequests:2});let task=await service.settled(a);assert.equal(task.status,'ready');
  const path=join(task.outputDirectory,'task.json'),stored=JSON.parse(await readFile(path,'utf8'));stored.elements.find(e=>e.type==='image').forceModelCutout=false;await writeFile(path,JSON.stringify(stored));const before=f.generated.length;
@@ -640,3 +653,28 @@ test('painting exports an explicitly labelled source-faithful PSD draft without 
  await assert.rejects(service.export({id:task.id,format:'psd',reconstructedBackground:true}),/只能作为草稿/);
  await assert.rejects(service.export({id:task.id,format:'ai',draft:true}),/不能导出/);
 });
+
+ test('completed negative verification is reused on unchanged PSD delivery',async t=>{
+ const f=await fixture(t);let checks=0;
+ f.overrides.analyze=async()=>({elements:sampleElements()});
+ f.overrides.readback=async()=>{checks++;return {complete:true,issues:[{id:'bg',reason:'背景色与原图不同'}]};};
+ const service=createLayeredImageService(f.h,f.overrides);
+ const a=await service.analyze({imageData:png,provider:'test',model:'test',splitMode:'detailed',autoRun:false});await service.settled(a);
+ await service.run({id:a.id,maxImageRequests:2,autoExportFormat:'psd'});let result=await service.settled(a);
+ assert.equal(result.status,'needs_review');assert.equal(checks,1);
+ await service.export({id:a.id,format:'psd'});result=await service.settled(a);
+ assert.equal(checks,1,'known unchanged differences must not buy another review');
+ assert.equal(f.generated.length,2);assert.equal(result.status,'needs_review');
+ });
+
+ test('complete mode keeps evidenced solid shapes editable instead of routing every shape to raster cleanup',async t=>{
+ const f=await fixture(t);await f.service.run(f.body);const prior=await f.service.settled(f.body);
+ const file=join(prior.outputDirectory,'task.json'),record=JSON.parse(await readFile(file,'utf8'));
+ Object.assign(record,{reconstruction:'complete',completionPolicy:'practical'});
+ Object.assign(record.elements.find(e=>e.id==='object'),{type:'shape',name:'底框',fill:'#112233',radius:1});await writeFile(file,JSON.stringify(record));
+ const original=f.overrides.pixel;f.overrides.pixel=async s=>{if(s.operation==='source-surface')throw Error('solid vector must not rasterize');return original(s);};
+ const service=createLayeredImageService(f.h,f.overrides);await service.run({...f.body,completionPolicy:'practical',autoExportFormat:'psd'});const result=await service.settled(f.body);
+ assert.equal(result.status,'ready',result.error);assert.equal(result.elements.find(e=>e.id==='object').type,'shape');
+ const doc=readPsd(await readFile(result.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.ok(doc.children.find(e=>e.name==='底框').vectorMask);
+ assert.ok(result.performance.endedAt);assert.equal(result.performance.imageRequests,0);
+ });

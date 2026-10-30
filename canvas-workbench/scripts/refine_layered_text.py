@@ -47,6 +47,7 @@ def ocr_token_regions(im,lines):
 def match_token(e,regions):
     compact=lambda s:re.sub(r'[^a-z0-9\u3400-\u9fff]','',unicodedata.normalize('NFKC',str(s)).lower())
     text=compact(e.get('text',''))
+    if len(text)<=3:return None
     matches=[r for r in regions if text and compact(r['text'])==text and abs(r['y']-e['y'])<=max(r['height'],e['height'])*.8
         and min(r['x']+r['width'],e['x']+e['width'])-max(r['x'],e['x'])>=min(r['width'],e['width'])*.35]
     return min(matches,key=lambda r:abs(r['y']-e['y'])*4+abs(r['x']-e['x'])) if matches else None
@@ -57,12 +58,13 @@ def refine(spec):
     result=[];issues=[];warnings=[];tokens=ocr_token_regions(im,spec.get('ocrLines',[]))
     for raw in spec['elements']:
         e=dict(raw)
+        if e.get('sourceTextColor'):e['color']=e['sourceTextColor']
         if e.get('type')!='text' or not e.get('enabled',True): result.append(e);continue
         # A new calibration must measure the new OCR geometry, never an old
         # narrow cleanup box left over from the previous fit.
         e.pop('cleanupBounds',None);e.pop('textFit',None)
         token=match_token(e,tokens)
-        ambiguous=e.get('geometrySource')=='source-ocr-token' and token is None
+        ambiguous=e.get('geometrySource')=='source-ocr-token' and token is None and len(e.get('text',''))>3
         if token:
             e.update({k:round(token[k]) for k in ('x','y','width','height')});e['geometrySource']='source-ocr-token'
         x1,y1,x2,y2=bounds(e,im.size)
@@ -129,6 +131,10 @@ def refine(spec):
             # An explicit reconstruction may replace the font; a low original
             # font-match score is not a reason to bake readable copy into PNG.
             choices=font_candidates(has_cjk(e['text']))
+            # Geometry fallback must retain the measured typeface/weight.
+            # The catalogue starts with Regular, which is not a visual match.
+            ranked={c['fontPostScript']:c['score'] for c in fitted.get('fontCandidates',[])}
+            choices=sorted(choices,key=lambda c:ranked.get(c[1],-1),reverse=True)
             for family,ps,weight,_ in choices:
                 try:
                     target=e
@@ -140,13 +146,39 @@ def refine(spec):
                     bb=(min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes))
                     if bb[2]-bb[0]>tw+2 or bb[3]-bb[1]+size*1.2*(len(lines)-1)>th+2:continue
                     leading=(th-(bb[3]-bb[1]))/(len(lines)-1) if multiline and len(lines)>1 else size*1.2
-                    fitted.update(fontFamily=family,fontPostScript=ps,fontWeight=weight,fontSize=size,tracking=0)
-                    fitted['textFit']={'text':e['text'],'fontPostScript':ps,'fontSize':size,'tracking':0,
+                    tracking=0
+                    if not multiline and len(e['text'])>1:
+                        tracking=round(max(0,min(250,(tw-(bb[2]-bb[0]))*1000/(size*(len(e['text'])-1)))))
+                    fitted.update(fontFamily=family,fontPostScript=ps,fontWeight=weight,fontSize=size,tracking=tracking)
+                    fitted['textFit']={'text':e['text'],'fontPostScript':ps,'fontSize':size,'tracking':tracking,
                         'originOffsetX':target['x']-e['x']-bb[0],'baselineOffset':target['y']-e['y']-bb[1]+(0 if multiline else max(0,(th-(bb[3]-bb[1]))/2)),
                         'advance':max(font.getlength(line) for line in lines),'leading':leading}
                     fitted['styleNote']='完整重建使用可编辑替代字体；内容与位置仍须对照原图核验'
                     issues.append({'id':e['id'],'code':'font-layout-substitution','severity':'warning','message':fitted['styleNote']});break
                 except (ValueError,OSError):continue
+        # A title clipped by the canvas is not a small complete title. Fit
+        # visible lower glyphs at their full width, allowing ink above y=0.
+        if spec.get('complete') and not multiline and ink and ink['top']<=.5:
+            import numpy as np
+            tw=max(1,round(ink['mask'].width/ink['sx']));th=max(1,round(ink['mask'].height/ink['sy']))
+            target=np.array(ink['mask'].resize((tw,th)))>96
+            if target[0].sum()>=3:
+                clipped=[]
+                for family,ps,weight,_ in font_candidates(has_cjk(e['text'])):
+                    try:
+                        probe=strict_font(ps,48,e['text']);bb=probe.getbbox(e['text'],anchor='ls')
+                        size=max(8,round(48*tw/max(1,bb[2]-bb[0])));font=strict_font(ps,size,e['text']);bb=font.getbbox(e['text'],anchor='ls')
+                        if bb[3]-bb[1]<th*1.35:continue
+                        canvas=Image.new('L',(tw,th));ImageDraw.Draw(canvas).text((-bb[0],th-bb[3]),e['text'],font=font,fill=255,anchor='ls')
+                        predicted=np.array(canvas)>96;score=2*float((predicted&target).sum())/max(1,int(predicted.sum()+target.sum()))
+                        clipped.append((score,family,ps,weight,size,bb,font.getlength(e['text'])))
+                    except (ValueError,OSError):continue
+                if clipped:
+                    score,family,ps,weight,size,bb,advance=max(clipped,key=lambda c:c[0])
+                    if score>=.55:
+                        fitted.update(fontFamily=family,fontPostScript=ps,fontWeight=weight,fontSize=size,tracking=0,styleConfidence=score)
+                        fitted['textFit']={'text':e['text'],'fontPostScript':ps,'fontSize':size,'tracking':0,'originOffsetX':ink['left']-e['x']-bb[0],'baselineOffset':ink['top']-e['y']+th-bb[3],'advance':advance}
+                        fitted['styleNote']='按画布裁切后的可见字形拟合；保留原有裁切位置和可编辑文字'
         try:
             strict_font(fitted['fontPostScript'],float(fitted['fontSize']),fitted['text'])
             fitted['fontAvailable']=True
