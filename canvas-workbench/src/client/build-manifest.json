@@ -175,6 +175,10 @@
       "note": "聊天工具与后台批处理共用的任务入口和进度"
     },
     {
+      "file": "features/automation/01-CanvasControl.js",
+      "note": "底部对话的实时工作台操作、进度和结果核对"
+    },
+    {
       "file": "app/00-DesignModeToggle.js",
       "note": "设计模式开关按钮",
       "lines": [
@@ -224,6 +228,37 @@
     },
     {
       "file": "app/025-ToolchainCard.js"
+    },
+    {
+      "file": "features/video-generation/01-GenerateFrame.js"
+    },
+    {
+      "inline": "shared/utils/video-versions.js"
+    },
+    {
+      "file": "features/video-generation/02-Graph.js"
+    },
+    {
+      "file": "features/video-generation/06-VideoVersions.js"
+    },
+    {
+      "inline": "shared/contracts/model-setup.js"
+    },
+    {
+      "file": "features/model-settings/00-setup.js"
+    },
+    {
+      "file": "features/video-generation/04-VideoSettings.js"
+    },
+    {
+      "file": "features/video-generation/05-VoicePanel.js"
+    },
+    {
+      "file": "features/video-generation/03-GraphWorkspace.js"
+    },
+    {
+      "file": "features/video-generation/00-Storyboard.js",
+      "note": "画布素材、视频分镜与本地导出"
     },
     {
       "file": "app/02-CanvasOverlay.js",

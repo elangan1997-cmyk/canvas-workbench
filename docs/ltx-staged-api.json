@@ -1,0 +1,6 @@
+{
+  "1": {"class_type":"LoadImage","inputs":{"image":"first.png"}},
+  "2": {"class_type":"DSHLTXStaged","inputs":{"image":["1",0],"text":"","width":512,"height":288,"length":33,"frame_rate":16,"seed":122812}},
+  "3": {"class_type":"CreateVideo","inputs":{"images":["2",0],"fps":16}},
+  "4": {"class_type":"SaveVideo","inputs":{"video":["3",0],"filename_prefix":"DSH","format":"mp4","format.codec":"auto"}}
+}

@@ -183,6 +183,49 @@ test('progressive project restore publishes no empty/partial changed scene and s
   assert.deepEqual(h.messages.at(-1).snapshot.files, {});
 });
 
+test('internal load and save barriers skip acknowledged PSD bytes, full snapshot requests remain standalone', () => {
+  const h = harness(), files = { a: file('A'.repeat(2_000_000)) };
+  h.message({ type:'load', token:'B', deltaFiles:true, snapshot:{elements:[image()],files} });
+  h.tick(); h.tick(); h.tick();
+  const loaded = h.messages.find(m => m.type === 'loaded').snapshot;
+  assert.deepEqual(loaded.files, {});
+  assert.deepEqual(loaded.usedFileIds, ['a']);
+  h.change([image('a',100)],files);
+  h.message({ type:'snapshot-request', requestId:'save', deltaFiles:true });
+  const live = h.messages.at(-1).snapshot;
+  assert.equal(live.elements[0].x,100);
+  assert.deepEqual(live.files,{});
+  assert.deepEqual(live.usedFileIds,['a']);
+  h.message({ type:'snapshot-request', requestId:'external' });
+  assert.equal(h.messages.at(-1).snapshot.files.a.dataURL,files.a.dataURL);
+});
+
+test('PSD probes are limited, deduplicated and never resize a user edit made during decode', async () => {
+  const code = html.slice(html.indexOf('function aspectCorrectedSize'), html.indexOf('function toDataURLBlob'));
+  const elements = Array.from({length:9}, (_,i) => ({ ...image(String(i)), fileId:String(i%6), customData:{dshSourceKind:'psd'} }));
+  const files = Object.fromEntries(elements.map(item => [item.fileId, file('test')]));
+  let count = 0, max = 0, active = 0, result;
+  const context = { window:{__dshSceneToken:'A'}, fileObject:f=>f, post(){},
+    api:{ getFiles:()=>files, getSceneElements:()=>elements, getAppState:()=>({}), updateScene:s=>{result=s.elements;} },
+    dims2:async () => {
+      count++; max=Math.max(max, ++active);
+      await new Promise(resolve=>setImmediate(resolve)); active--;
+      return { w:200, h:100 };
+    } };
+  const probed = vm.runInNewContext(code+'\nrepairPsdAspectRatios()',context);
+  elements[0].width = 75;
+  assert.equal(await probed,8);
+  assert.equal(count,6);
+  assert.equal(max,3);
+  assert.equal(result[0].width,75);
+  assert.equal(result[1].height,50);
+  count=0;
+  const stale = vm.runInNewContext(code+'\nrepairPsdAspectRatios()',context);
+  context.window.__dshSceneToken='B';
+  assert.equal(await stale,0);
+  assert.equal(count,3);
+});
+
 test('overlay re-renders reuse the same canvas element props and dispatch through the current change handler', () => {
   const h = harness();
   for (let i = 0; i < 50; i++) assert.equal(h.rerender(), h.firstCanvasProps);

@@ -257,9 +257,8 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
    * 出处解析：bridge.jobId → 清单；否则按文件名匹配清单 items。
    * 返回 PROTOCOL §4 的 origin 结构或 null。
    */
-  const resolveOrigin = async (projectDir, { jobId, sourcePath }) => {
-    let manifests;
-    try { manifests = await readInboundManifests(projectDir); } catch { return null; }
+  const resolveOrigin = async (projectDir, { jobId, sourcePath, file }, manifests) => {
+    if (!manifests) manifests = await readInboundManifests(projectDir).catch(() => []);
     const fileName = basename(String(sourcePath || ''));
     const pick = (entry, item) => ({
       app: entry.app, jobId: entry.manifest.jobId, document: entry.manifest.document || null,
@@ -268,8 +267,9 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
     if (jobId) {
       const entry = manifests.find((m) => m.manifest.jobId === jobId);
       if (entry) {
-        const item = entry.manifest.items.find((it) => it.file === fileName) || entry.manifest.items[0];
-        return pick(entry, item);
+        const items = entry.manifest.items;
+        const item = items.find((it) => it.file === (file || fileName)) || (items.length === 1 && !file ? items[0] : null);
+        return item ? pick(entry, item) : null;
       }
     }
     if (fileName) {
@@ -303,9 +303,14 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
       await copyFile(item.path, join(dirs.outbox, file));
       files.push({ file, name, kind: bridgeExtOf(name) });
     }
-    const first = list[0];
-    const origin = await resolveOrigin(projectDir, { jobId: first.bridge && first.bridge.jobId, sourcePath: first.path });
+    const manifests = await readInboundManifests(projectDir).catch(() => []);
+    const origins = await Promise.all(list.map(item => resolveOrigin(projectDir, {
+      jobId: item.bridge?.jobId, file: item.bridge?.file, sourcePath: item.path
+    }, manifests)));
+    // Old readers only understand a shared origin. Never apply file #1's coordinates to the whole batch.
+    const origin = list.length === 1 ? origins[0] : null;
     const manifest = buildOutboundManifest({ seq, targetApp, files, origin });
+    if (list.length > 1) manifest.files.forEach((f, i) => { f.origin = origins[i]; });
     const manifestPath = join(dirs.outbox, String(seq).padStart(4, '0') + '.json');
     await writeJsonAtomic(manifestPath, manifest);
     await log('return', { app: targetApp, seq, files: files.map((f) => f.file), origin: origin ? origin.jobId : null });
@@ -618,22 +623,36 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
   };
 
   /** 画布「取 Ps 图层 / 取 Ai 对象」：让运行中的 PS/AI 把当前选区送进收件箱（随后客户端轮询上画布）。 */
-  const pullSelection = async (app, projectDir, { merged, dpi } = {}) => {
+  const pullSelection = async (app, projectDir, { merged, dpi, singleJob } = {}) => {
     if (!(await appRunning(app))) throw new Error(APP_LABEL[app] + ' 没有在运行，请先打开它并选中要发送的内容');
     active.projectDir = String(projectDir || active.projectDir);
     await writeHandshake();
     const call = app === 'photoshop' ? 'B.ps.sendSelection(' + (merged ? 'true' : 'false') + ')' : 'B.ai.sendSelection(' + (Math.max(36, Number(dpi) || 150)) + ')';
-    const count = Number(await remoteEval(app, call, 180000)) || 0;
+    // Capture this invocation's manifest even when another window has already acknowledged it.
+    const invoke = singleJob ? [
+      '(function(){var write=B.writeInboundManifest,id="";',
+      'B.writeInboundManifest=function(folder,m){id=m.jobId;return write(folder,m);};',
+      'try{return String(' + call + ')+"|"+id;}finally{B.writeInboundManifest=write;}})()'
+    ].join('') : call;
+    const [rawCount, jobId] = (await remoteEval(app, invoke, 180000)).split('|');
+    const count = Number(rawCount) || 0;
     await log('pull', { app, count, projectDir: active.projectDir });
-    return { count };
+    return singleJob ? { count, jobId } : { count };
   };
 
   /** 画布「→Ps / →Ai」之后：直接让运行中的 PS/AI 置入（或打开）发件箱里的待处理返回件。 */
-  const placePending = async (app, mode) => {
+  const placePending = async (app, mode, jobId) => {
     if (!(await appRunning(app))) return { placed: 0, running: false };
     const method = mode === 'open' ? 'open' : 'place';
     const call = (app === 'photoshop' ? 'B.ps' : 'B.ai') + '.importPending(' + JSON.stringify(method) + ')';
-    const placed = Number(await remoteEval(app, call, 180000)) || 0;
+    // A chat action must not also import older files still waiting in the outbox.
+    const invoke = jobId ? [
+      '(function(){var pending=B.pendingOutbox;',
+      'B.pendingOutbox=function(h,a){var jobs=pending(h,a),i;',
+      'for(i=0;i<jobs.length;i++){if(jobs[i].manifest.jobId===' + JSON.stringify(jobId) + ')return [jobs[i]];}return [];};',
+      'try{return ' + call + ';}finally{B.pendingOutbox=pending;}})()'
+    ].join('') : call;
+    const placed = Number(await remoteEval(app, invoke, 180000)) || 0;
     await log('remote-place', { app, mode: method, placed });
     return { placed, running: true };
   };

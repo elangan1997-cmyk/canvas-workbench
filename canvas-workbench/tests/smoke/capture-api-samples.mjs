@@ -11,7 +11,7 @@ if (!fixtureDir || !outDir) { console.error('用法: capture-api-samples.mjs <fi
 
 const cdp = await connectDsh();
 await mkdir(outDir, { recursive: true });
-const requests = buildRequests(fixtureDir);
+const requests = buildRequests(fixtureDir, { live: true });
 const results = {};
 let index = 0;
 for (const req of requests) {

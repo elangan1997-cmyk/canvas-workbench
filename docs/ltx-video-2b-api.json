@@ -1,0 +1,15 @@
+{
+  "1": {"class_type":"LoadImage","inputs":{"image":"first.png"}},
+  "2": {"class_type":"CheckpointLoaderSimple","inputs":{"ckpt_name":"ltxv-2b-0.9.8-distilled.safetensors"}},
+  "3": {"class_type":"CLIPLoader","inputs":{"clip_name":"t5xxl_fp8_e4m3fn_scaled.safetensors","type":"ltxv","device":"cpu"}},
+  "4": {"class_type":"CLIPTextEncode","inputs":{"clip":["3",0],"text":"A ceramic vase in soft light."}},
+  "5": {"class_type":"ConditioningZeroOut","inputs":{"conditioning":["4",0]}},
+  "6": {"class_type":"LTXVImgToVideo","inputs":{"image":["1",0],"positive":["4",0],"negative":["5",0],"vae":["2",2],"width":512,"height":288,"length":33,"batch_size":1,"strength":1}},
+  "7": {"class_type":"LTXVConditioning","inputs":{"positive":["6",0],"negative":["6",1],"frame_rate":16}},
+  "8": {"class_type":"KSamplerSelect","inputs":{"sampler_name":"euler"}},
+  "9": {"class_type":"ManualSigmas","inputs":{"sigmas":"1.0, 0.9937, 0.9875, 0.9812, 0.975, 0.9094, 0.725, 0.4219, 0.0"}},
+  "10": {"class_type":"SamplerCustom","inputs":{"model":["2",0],"cfg":1.0,"add_noise":true,"noise_seed":122812,"positive":["7",0],"negative":["7",1],"sampler":["8",0],"sigmas":["9",0],"latent_image":["6",2]}},
+  "11": {"class_type":"VAEDecodeTiled","inputs":{"vae":["2",2],"samples":["10",0],"tile_size":256,"overlap":64,"temporal_size":32,"temporal_overlap":8}},
+  "12": {"class_type":"CreateVideo","inputs":{"images":["11",0],"fps":16}},
+  "13": {"class_type":"SaveVideo","inputs":{"video":["12",0],"filename_prefix":"DSH","format":"mp4","format.codec":"auto"}}
+}

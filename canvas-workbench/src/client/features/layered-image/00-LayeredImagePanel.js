@@ -181,16 +181,16 @@
       const hasAssets = draft.some(e => e.url && e.status === 'complete');
       const E = React.createElement;
       return E('aside', { className: 'dsh-layers-panel', 'aria-label': '图片拆层', style: props.hidden ? { display: 'none' } : undefined, onPointerDown: e => e.stopPropagation() },
-        E('header', { className: 'dsh-layers-head' }, E('div', null, E('strong', null, '图片拆层'), E('small', null, '独立图层 · AI / PSD / SVG')),
-          E('button', { type: 'button', onClick: () => props.onClose(busy), 'aria-label': '关闭拆层面板' }, '×')),
+        E('header', { className: 'dsh-layers-head' }, E('span', { className: 'cw-panel-symbol' }, benchIcon('stack', 19)), E('div', null, E('strong', null, '图片拆层'), E('small', null, '独立图层 · AI / PSD / SVG')),
+          E('button', { type: 'button', onClick: () => props.onClose(busy), 'aria-label': '关闭拆层面板' }, benchIcon('close'))),
         E('div', { className: 'dsh-layers-scroll' },
-          E('p', { className: 'dsh-layers-note' }, 'AI 中文字可编辑，复杂图像独立嵌入；不会自动变成全矢量。'),
-          !task && !props.automationLimits ? E('p', { className: 'dsh-layers-note', style: { overflowWrap: 'anywhere' } }, '新拆层跟随当前工作区保存：' + (props.project.cwd || '请先选择聊天工作目录')) : null,
+
+          !task && !props.automationLimits ? E('p', { className: 'cw-save-path', title: props.project.cwd }, benchIcon('folder', 14), '保存到 ' + (props.project.cwd ? basename(props.project.cwd) : '当前工作区')) : null,
           props.automationLimits ? E('p', { className: 'dsh-layers-note' }, '这是后台任务的图层核对。完成修正后，在后台任务中继续未完成项；任务会复用这里的素材并按整批额度导出。') : null,
           recent.length ? E('select', { className: 'dsh-layers-recent', value: task ? task.id : '', disabled: busy, onChange: e => restore(e.target.value), 'aria-label': '恢复拆层任务' },
             E('option', { value: '' }, '历史拆层任务（可继续）…'), ...recent.map(t => E('option', { key: t.id, value: t.id }, t.name + ' · ' + layeredTaskStatusLabel(t.status) + ' · ' + new Date(t.createdAt).toLocaleString()))) : null,
           restoring ? E('p', { className: 'dsh-layers-note', role: 'status' }, '正在恢复这张图片的拆层进度…') : null,
-          E('button', { type: 'button', disabled: busy, onClick: () => { setError(''); setHistoryVersion(v => v+1); } }, '刷新任务记录'),
+
           task && !restoring ? E('p', { className: 'dsh-layers-note', role: 'status' }, '任务已保存 · ' + layeredTaskStatusLabel(task.status) + '；关闭窗口后可继续，已有素材会复用。') : null,
           E('div', { className: 'dsh-layers-preview', style: { aspectRatio: (task && task.width || 1) + '/' + (task && task.height || 1) } },
             original || !hasAssets ? E('img', { src: task && task.sourceUrl || props.data.imageData, alt: '拆层原图', draggable: false })
@@ -198,7 +198,9 @@
                 style: e.bounds && task ? { left: e.bounds.x / task.width * 100 + '%', top: e.bounds.y / task.height * 100 + '%', right: 'auto', bottom: 'auto', width: e.bounds.width / task.width * 100 + '%', height: e.bounds.height / task.height * 100 + '%' } : undefined }))),
           E('div', { className: 'dsh-layers-preview-tools' }, E('button', { type: 'button', onClick: () => setOriginal(true), 'aria-pressed': original }, '原图'),
             E('button', { type: 'button', disabled: !hasAssets, onClick: () => setOriginal(false), 'aria-pressed': !original }, '图层预览'),
-            task ? E('small', null, task.width + '×' + task.height) : null),
+            task ? E('small', null, task.width + '×' + task.height) : null,
+            E('button', { className: 'cw-history', type: 'button', disabled: busy, onClick: () => { setError(''); setHistoryVersion(v => v+1); } }, benchIcon('refresh', 14), '刷新任务记录')),
+          !task ? E('h3', { className: 'cw-section-title' }, '拆分设置') : null,
           task && task.status === 'running' ? E('div', { className: 'dsh-layers-progress', role: 'status' }, E('span', { className: 'dsh-layers-spinner' }),
             E('span', null, task.message || '处理中…'), E('progress', { value: Number(task.progress || 0), max: 100 })) : null,
           error || task && task.error ? E('p', { className: 'dsh-layers-error', role: 'alert' }, error || task.error) : null,
@@ -213,12 +215,12 @@
           !task ? E('p',{className:'dsh-layers-note'},'精细拆分先判断每个区域的制作方式和遮挡关系，分别处理文字、图形、主体及背景。实用拆分允许难点保留组合；均不会要求逐项确认。') : null,
           task && task.productionPlan ? E('details',{className:'dsh-layers-warnings'},E('summary',null,'区域制作方案 · '+task.productionPlan.entries.length+' 项'),...task.productionPlan.entries.map(p=>E('p',{key:p.id},p.name+'：'+({'native-text':'原生文字','native-shape':'原生图形','transparent-image':'透明主体','photo-panel':'完整照片','background':'独立背景','source-group':'原图组合'}[p.method]||p.method)+'；'+p.reason))) : null,
           !task ? E('label', { className: 'dsh-layers-note' }, E('input', { type: 'checkbox', checked: enhanceSource, disabled: busy || localOnly,
-            onChange: e => setEnhanceSource(e.target.checked) }), '先用图像模型高清重建，按实际返回尺寸检查；计入图像请求上限') : null,
+            onChange: e => setEnhanceSource(e.target.checked) }), '先高清重建原图（占用图像请求额度）') : null,
           task && task.completeness ? E('p', { className: 'dsh-layers-note' }, task.completeness.paintingAccepted ? '绘画分层已通过原貌还原、独立图层与遮挡检查；隐藏区域为模型推测补画' : task.completeness.practicalAccepted ? '实用拆分已准备；复杂内容保留组合，未声明全部独立可编辑' : task.completeness.complete ? '独立分层检查通过：可编辑文字 '+task.completeness.editableText+' 个，未确认微字字形 '+(task.completeness.unconfirmedGlyphs||[]).length+' 处' : '完整性检查尚未通过，已保留具体原因和素材') : null,
           task && task.status !== 'running' && task.message !== task.error && task.message !== error ? E('p', { className: 'dsh-layers-note' }, task.message) : null,
           task && task.warnings && task.warnings.length ? E('details', { className: 'dsh-layers-warnings' }, E('summary', null, '查看 ' + task.warnings.length + ' 项处理说明'), ...task.warnings.map((w, i) => E('p', { key: i }, w))) : null,
           task ? E('p', { className: 'dsh-layers-note' }, '已准备 ' + draft.filter(e => e.enabled && e.status === 'complete').length + ' / ' + draft.filter(e => e.enabled).length + ' 个图层；' + draft.filter(e => e.enabled && ['image','background'].includes(e.type) && (e.resolutionPolicy==='enhance' || (!e.sourceRegion && e.extractionMode!=='photo')) && e.status !== 'complete' && e.requestState !== 'returned').length + ' 个图层可能需要生图。文字与原图区块优先本地处理。') : null,
-          !task ? E('p', { className: 'dsh-layers-note' }, '一键执行分析、提取和导出，成功素材会复用；临时本地故障会自动恢复。包装文字随产品保留。') : null,
+
           ...display.map(e => E('section', { key: e.id, className: 'dsh-layers-row' },
             E('div', { className: 'dsh-layers-row-title' },
               E('input', { type: 'checkbox', checked: e.enabled, disabled: busy || e.type === 'background' || draft.some(b => b.enabled && ((b.mergedIds || []).includes(e.id)||e.sourceParentId===b.id)), onChange: v => update(e.id, { enabled: v.target.checked }), 'aria-label': '输出图层' + e.name }),
@@ -251,10 +253,12 @@
                   E('input', { type: 'color', value: e.color || '#111827', disabled: busy, onChange: v => update(e.id, { color: v.target.value }), 'aria-label': '文字颜色' })),
                 E('small', null, '系统自动匹配字体和位置；无法匹配时保留原字形区域')) : null) : null)),
           draft.some(e => e.requestState === 'unknown') ? E('label', { className: 'dsh-layers-note' }, E('input', { type: 'checkbox', checked: retryUnknown, onChange: e => setRetryUnknown(e.target.checked) }), '已核对服务记录，接受未知请求重试可能重复消耗额度') : null,
+          E('h3', { className: 'cw-section-title' }, '导出选项'),
           E('label', { className: 'dsh-layers-note' }, E('input', { type: 'checkbox', checked: localOnly, disabled: busy || props.automationLimits && !props.automationLimits.generationAllowed, onChange: e => setLocalOnly(e.target.checked) }), '仅使用原图提取（不调用生图，复杂遮挡可能无法完成）'),
           E('label', { className: 'dsh-layers-note' }, E('input', { type: 'checkbox', checked: autoExport, disabled: busy, onChange: e => setAutoExport(e.target.checked) }), '拆层完成后自动导出并加入画布'),
           E('label', { className: 'dsh-layers-note' }, E('input', { type: 'checkbox', checked: autoOpen, disabled: busy, onChange: e => setAutoOpen(e.target.checked) }), '导出后自动打开 ' + (format === 'psd' ? 'Photoshop' : 'Illustrator')),
           mergeUndo.length ? E('button', { type: 'button', disabled: busy, onClick: () => { setDraft(mergeUndo[mergeUndo.length - 1]); setMergeUndo(history => history.slice(0, -1)); setDirty(true); } }, '撤销最近合并') : null,
+          E('p', { className: 'dsh-layers-note' }, '包装文字随产品保留。AI 文件中的普通文字可编辑，复杂图像独立嵌入。'),
           E('p', { className: 'dsh-layers-note' }, '取消勾选的前景不会出现在导出文件中。提取和补背景按元素消耗当前引擎额度，成功素材会复用，请逐层核对生成细节。'),
           task && (task.exports || []).length ? E('div', { className: 'dsh-layers-exports' }, ...task.exports.map(file => E('div', { key: file.path }, E('strong', null, file.kind.toUpperCase() + ' · ' + file.name + (file.reconstructedBackground?' · 补画背景可能改变原图':file.draft?' · 独立图层未完成':file.validation==='source-fidelity-rejected'?' · 未通过原貌还原检查':'')),
             E('button', { type: 'button', onClick: () => props.onFile(file) }, '加入画布'), E('small', { title: file.path }, file.path)))) : null,
@@ -274,5 +278,5 @@
           E('div', { className: 'dsh-layers-export-tools' }, E('select', { value: format, disabled: busy, onChange: e => setFormat(e.target.value), 'aria-label': '拆层导出格式' }, E('option', { value: 'ai' }, 'AI（需 Illustrator）'), E('option', { value: 'psd' }, 'PSD'), E('option', { value: 'svg' }, 'SVG')),
             E('button', { type: 'button', disabled: !canExport, onClick: () => { ownExports.current = true; for (const f of task.exports || []) delivered.current.add(f.path); act('export', { id: task.id, format, openAfterExport: autoOpen }); } }, '导出 ' + format.toUpperCase())),
           E('label', null, '图像请求上限 ', E('input', { type: 'number', min: 0, max: 10000, value: maxImageRequests, disabled: busy || !!props.automationLimits,
-            style: { width: 70 }, onChange: e => setMaxImageRequests(Number(e.target.value)) }), E('small', null, ' 已使用 ' + (task?.generationAttempts || 0)))));
+            style: { width: 58 }, onChange: e => setMaxImageRequests(Number(e.target.value)) }), E('small', null, ' 已使用 ' + (task?.generationAttempts || 0)))));
     }

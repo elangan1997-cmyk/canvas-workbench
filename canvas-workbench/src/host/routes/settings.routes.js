@@ -10,6 +10,23 @@ import { parseQuery, readBody, respond } from '../server/http.js';
 import { expandHome, normalizeLocalPath } from '../../shared/utils/paths.js';
 import { MAX_IMAGE_BYTES, MAX_SOURCE_BYTES, isSourceImagePath, sourceKindOf } from '../../shared/utils/image-types.js';
 
+import { dshCodexProvider } from '../../providers/image/dsh-codex.provider.js';
+
+// npm 升级失败不代表当前图像引擎不可用。保留原始日志，只校正展示状态。
+export async function liveToolchainStatus(status, ctx, provider = dshCodexProvider) {
+  const item = status?.items?.dshCodex;
+  if (item?.state !== 'error') return status;
+  try {
+    const health = await provider.health(ctx);
+    if (!health.ready || !health.installed || !health.authenticated) return status;
+    const module = await provider.loadCodexModule();
+    if (typeof module.OpenAICodexImageClient !== 'function') return status;
+    return { ...status, items: { ...status.items, dshCodex: {
+      state: 'ready', source: 'existing', updateWarning: item.error || '请检查本地工具链日志'
+    } } };
+  } catch { return status; }
+}
+
 export function register(router, h) {
   const { chatContexts, ctx, projectDirectory } = h;
   // 图像生成/编辑只允许在画布设置中显式选择一个引擎：
@@ -64,7 +81,7 @@ export function register(router, h) {
   });
 
   router.add({ method: 'GET', path: '/dsh-canvas/toolchain-status', prefix: false }, async (req, res, { pathname, query, CORS, sameOriginRequest }) => {
-          const status = await readToolchainStatus();
+          const status = await liveToolchainStatus(await readToolchainStatus(), ctx);
           respond(res, 200, { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify({ ok: true, status }));
           return;
   });
@@ -228,6 +245,7 @@ export function register(router, h) {
 
   router.add({ method: 'POST', path: '/dsh-canvas/chat-context', prefix: false }, async (req, res, { pathname, query, CORS, sameOriginRequest }) => {
           try {
+            if (!sameOriginRequest()) throw new Error('仅允许当前工作台同步会话');
             const body = JSON.parse(await readBody(req) || '{}');
             const sessionId = String(body.sessionId || '').trim();
             if (!sessionId) throw new Error('缺少聊天会话 ID');

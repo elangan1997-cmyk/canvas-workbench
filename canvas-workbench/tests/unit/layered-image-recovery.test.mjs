@@ -5,6 +5,10 @@ import { readFile } from 'node:fs/promises';
 import { createHash, webcrypto } from 'node:crypto';
 
 const source = await readFile(new URL('../../src/client/features/layered-image/00-LayeredImagePanel.js', import.meta.url), 'utf8');
+// The desktop bundle shares its SVG and path helpers with the recovery panel.
+const overlay = await readFile(new URL('../../src/client/app/02-CanvasOverlay.js', import.meta.url), 'utf8');
+const iconHelpers = overlay.slice(overlay.indexOf('const workbenchPaths ='), overlay.indexOf('function imagesInReadingOrder'));
+const assetHelpers = await readFile(new URL('../../src/client/shared/utils/02-asset.js', import.meta.url), 'utf8');
 const imageData = 'data:image/png;base64,' + Buffer.from('source-one').toString('base64');
 const sourceHash = createHash('sha256').update(Buffer.from('source-one')).digest('hex');
 const failed = () => ({ id: 'layers-saved-111111111111', sourceHash, name: '原图.png', storageProject: '/chat-workspace', workspaceRoot: '/chat-workspace',
@@ -29,6 +33,7 @@ function mount(options = {}) {
     window: { localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) } },
     fetch: async (url, init) => { requests.push({ url, init }); const value = await options.respond(url, init); return { ok: true, json: async () => value }; }
   });
+  vm.runInContext(assetHelpers + '\n' + iconHelpers, context);
   const Panel = vm.runInContext(source + '\nLayeredImagePanel', context);
   function render() { cursor = 0; tree = Panel(options.props || props()); while (effects.length) effects.shift()(); }
   render();

@@ -2,15 +2,20 @@
       clientRootContext = ctx;
       // DSH 的会话服务和插槽在不同桌面版本中并不完全一致。它们全部是
       // 可选增强能力：缺少某一项时只关闭对应 UI，绝不能阻断 renderer。
-      // DSH 2.0.4/rc.7 将浏览器会话附件服务注册为 `conversation`；部分
-      // 旧构建曾使用 `uiConversation`。通过 Cordis 的 get/inject 取服务，
-      // 不再直接访问未声明属性，保证两个命名都能兼容。
+      // 0.2.0 桌面把职责拆成两个服务：`conversation` 持有草稿/输入，
+      // `uiConversation` 持有事件注册表与 durable 图片 URL。两者不能互相
+      // 覆盖；尤其图片附件必须走 uiConversation.imageUrl，否则永远 reject。
       let conversationEventsApi = null;
       let conversationEventDispose = null;
       const installConfigurationHelper = () => {
-        dshConfigurationHelper = (prompt) => {
-          const sessions = ctx.sessions || (typeof ctx.get === 'function' ? ctx.get('sessions') : null);
-          const conversation = conversationApi || (typeof ctx.get === 'function' ? (ctx.get('conversation') || ctx.get('uiConversation')) : null);
+        dshConfigurationHelper = (prompt, onlyEmpty = false) => {
+          if (onlyEmpty) {
+            const editor = document.querySelector('[data-composer-seat] [data-composer-input], [data-composer-card] textarea');
+            if (!editor || (editor.value ?? editor.textContent ?? '').trim()) return false;
+            return ['same','filled'].includes(fillVideoDraft(activeChatSessionId, prompt, '', false, editor));
+          }
+          const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : ctx.sessions;
+          const conversation = conversationApi || (typeof ctx.get === 'function' ? ctx.get('conversation') : null);
           const sessionId = sessions && sessions.list && sessions.list.getSnapshot ? sessions.list.getSnapshot().current : activeChatSessionId;
           const scope = sessions && typeof sessions.scope === 'function' && sessionId ? sessions.scope(sessionId) : null;
           if (!conversation || !conversation.input || typeof conversation.input.for !== 'function' || !scope) return false;
@@ -38,30 +43,32 @@
         }
       };
       try {
-        conversationApi = typeof ctx.get === 'function' ? (ctx.get('conversation') || ctx.get('uiConversation') || null) : null;
-        installConversationEvents(conversationApi);
+        conversationApi = typeof ctx.get === 'function' ? (ctx.get('conversation') || null) : null;
+        uiConversationApi = typeof ctx.get === 'function' ? (ctx.get('uiConversation') || null) : null;
+        installConversationEvents(uiConversationApi || conversationApi);
         installConfigurationHelper();
-      } catch (error) { conversationApi = null; }
+      } catch (error) { conversationApi = null; uiConversationApi = null; }
       try {
         ctx.inject(['conversation'], (scope) => {
           conversationApi = scope.conversation || conversationApi;
-          installConversationEvents(conversationApi);
+          installConversationEvents(uiConversationApi || conversationApi);
           installConfigurationHelper();
           return () => { if (conversationApi === scope.conversation) conversationApi = null; };
         });
       } catch (error) { compatibilityLogger(ctx, 'warn', '当前 DSH 暂未提供 conversation 服务', error); }
       try {
         ctx.inject(['uiConversation'], (scope) => {
-          conversationApi = scope.uiConversation || conversationApi;
-          installConversationEvents(conversationApi);
+          uiConversationApi = scope.uiConversation || uiConversationApi;
+          installConversationEvents(uiConversationApi);
           installConfigurationHelper();
-          return () => { if (conversationApi === scope.uiConversation) conversationApi = null; };
+          return () => { if (uiConversationApi === scope.uiConversation) uiConversationApi = null; };
         });
       } catch (error) { /* 新版没有旧别名是正常情况 */ }
       safeEffect(ctx, '会话图片事件清理', () => () => {
         if (typeof conversationEventDispose === 'function') conversationEventDispose();
         conversationEventDispose = null;
         conversationEventsApi = null;
+        uiConversationApi = null;
         dshConfigurationHelper = null;
         clientRootContext = null;
       });

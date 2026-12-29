@@ -110,6 +110,8 @@ if (!existsSync(legacyPs1Path) || !existsSync(legacyCmdPath)) {
 /* ---------- 3+4+5. 源码平台规则（扫描时已去掉注释与字符串） ---------- */
 const files = [
   ...globSync(join(root, 'src', 'host', '**', '*.js')),
+  ...globSync(join(root, 'src', 'host', '**', '*.cjs')),
+  ...globSync(join(root, 'src', 'host', '**', '*.jsx')),
   ...globSync(join(root, 'scripts', '*.mjs')).filter((f) => f !== self),
   ...globSync(join(root, 'src', 'shared', '**', '*.js'))
 ];
@@ -125,17 +127,18 @@ for (const file of files) {
   const strippedLines = stripJsLines(rawLines.join('\n'));
   for (let i = 0; i < strippedLines.length; i++) {
     const line = strippedLines[i];
+    const hostCode = file.startsWith(join(root,'src','host')) && line.trim() ? rawLines[i].trim() : '';
     // 逃生口：本行或上两行的注释 "// platform-guard-ok: 理由" —— 守卫确实存在但距离超出窗口时人工确认
     if (/platform-guard-ok/.test(rawLines[i] + ' ' + (rawLines[i - 1] || '') + ' ' + (rawLines[i - 2] || ''))) continue;
-    if (line.includes('-Command')) {
+    if (line.includes('-Command') || /['"]-Command['"]/i.test(hostCode)) {
       fail('ps-command', `${file}:${i + 1} PowerShell '-Command' 直拼——src/host 里必须走 -EncodedCommand（引号/反斜杠/中文路径转义）；独立参数形态只允许 lib/platform.js`);
     }
-    if (/\/tmp\b/.test(line) && !/tmpdir\(\)/.test(line)) {
+    if ((/\/tmp\b/.test(line) || /['"]\/tmp\b/.test(hostCode)) && !/tmpdir\(\)/.test(line)) {
       fail('tmp-hardcode', `${file}:${i + 1} 硬编码 /tmp——用 node:os 的 tmpdir()`);
     }
     for (const [label, pattern] of PLATFORM_TOKENS) {
       if (!pattern.test(line)) continue;
-      const window = strippedLines.slice(Math.max(0, i - 40), i + 1);
+      const window = rawLines.slice(Math.max(0, i - 40), i + 1);
       if (!window.some((l) => GUARD.test(l))) fail('platform-guard', `${file}:${i + 1} 使用 ${label} 但 40 行内没有 isWindows/isMac/darwin/win32 守卫`);
     }
   }

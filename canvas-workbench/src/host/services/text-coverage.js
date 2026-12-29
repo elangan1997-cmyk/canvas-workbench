@@ -3,6 +3,8 @@
 const compact = (value) => String(value || '').normalize('NFKC').toLowerCase().replace(/[^a-z0-9\u3400-\u9fff]/g, '');
 const intersection = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
   * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+const horizontalOverlap = (a, b) => Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) / Math.max(1, Math.min(a.width, b.width));
+const verticalCenterDistance = (a, b) => Math.abs((a.y + a.height / 2) - (b.y + b.height / 2));
 
 export function mergeTextCandidates(blocks) {
   const merged = [];
@@ -12,7 +14,12 @@ export function mergeTextCandidates(blocks) {
     const duplicate = merged.findIndex((item) => {
       const other = compact(item.text);
       const coverage = intersection(item, block) / Math.max(1, Math.min(item.width * item.height, block.width * block.height));
-      return coverage > 0.55 && (text === other || (Math.min(text.length, other.length) >= 3 && (text.includes(other) || other.includes(text))));
+      // 同一行的重复框常来自模型两次估计的上下偏移（例如 P09 的底部大字
+      // 两条 y=1432/1485，或 P08 免责声明 y=1591/1640）。文本完全相同时
+      // 允许上下偏差到两行高，只要横向覆盖足够；不同文本仍沿用严格的面积
+      // 覆盖率，避免把相邻行合并。保留高置信度那条（通常是贴合真实行的）。
+      const sameLine = text === other && horizontalOverlap(item, block) > 0.65 && verticalCenterDistance(item, block) <= Math.max(item.height, block.height) * 2;
+      return sameLine || (coverage > 0.55 && (text === other || (Math.min(text.length, other.length) >= 3 && (text.includes(other) || other.includes(text)))));
     });
     if (duplicate < 0) merged.push(block);
     else if (text.length > compact(merged[duplicate].text).length

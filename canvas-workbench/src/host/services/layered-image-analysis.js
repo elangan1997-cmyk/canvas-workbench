@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { analyzeLayeredImagePart, normalizeLayerElements } from './layered-image-model.js';
 import { analyzeTextWithCurrentModel, visionBlocks } from './text-analysis.js';
+import {recoverTileRows} from './layered-recovery.js';
 import { mergeTextCandidates, supplementTextCoverage } from './text-coverage.js';
 import { denseSourceStructure } from './layered-source-policy.js';
 import {completeLayerPlan} from './layered-complete-policy.js';
@@ -52,8 +53,9 @@ export async function analyzeLayeredDocument(ctx,uploaded,body,width,height,sign
   let whole;
   const dense=body.reconstruction==='complete'||!!runtime.fixedLayout||(ocr.blocks||[]).filter(b=>b.text&&b.confidence>=45).length>=28 || manifest.strategy==='dense';
   if(!dense)try{whole=await part(false);}catch(error){
-    signal.throwIfAborted();if(!error.analysisTruncated)throw error;
-    manifest.failures.push({stage:'whole',reason:'max-tokens'});await progress('整图分析达到输出上限，正在自动改为分区分析…',{strategy:'dense'});
+    signal.throwIfAborted();if(!error.analysisTruncated&&!error.recoverableEmpty)throw error;
+    manifest.failures.push({stage:'whole',reason:error.recoverableEmpty?'empty-response':'max-tokens'});
+    await progress(error.recoverableEmpty?'整图未返回内容，正在用同一聊天模型分区分析…':'整图分析达到输出上限，正在自动改为分区分析…',{strategy:'dense'});
   }
   if(whole)return{...whole,analysisStrategy:'whole',analysisCalls:manifest.calls};
   manifest.strategy='dense';
@@ -97,7 +99,7 @@ export async function analyzeLayeredDocument(ctx,uploaded,body,width,height,sign
   // Independent requests share no model conversation, at most two in flight.
   const errors=[];await Promise.all(Array.from({length:Math.min(2,regions.length)},async()=>{while(cursor<regions.length){const region=regions[cursor++];try{await tile(region);}catch(error){errors.push(error);}}}));
   if(errors.length){signal.throwIfAborted();throw errors[0];}
-  const merged=mergeTextCandidates(blocks);
+  const merged=mergeTextCandidates(recoverTileRows(blocks,ocr.blocks||[]));
   const coverage=supplementTextCoverage(merged,(ocr.blocks||[]).filter(b=>b.confidence>=85&&(body.reconstruction==='complete'||!images.some(e=>contains(e,b)))),[{x:0,y:0,width,height}]);
   // OCR-only omissions remain original pixel regions, not invented editable
   // copy. The selected vision model remains the source of native text content.

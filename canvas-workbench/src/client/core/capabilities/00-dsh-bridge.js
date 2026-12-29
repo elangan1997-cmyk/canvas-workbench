@@ -1,5 +1,6 @@
     // ---- design-mode toggle in the composer dock ----
     let conversationApi = null;
+    let uiConversationApi = null;
     let clientRootContext = null;
     let modelDirectoriesApi = null;
     let dshConfigurationHelper = null;
@@ -16,18 +17,44 @@
     function currentConversationService() {
       if (conversationApi && conversationServiceUsable(conversationApi)) return conversationApi;
       var root = clientRootContext;
-      var candidate = null;
-      try { candidate = root && typeof root.get === 'function' ? (root.get('conversation') || root.get('uiConversation')) : null; } catch (e) {}
-      if (!candidate) {
-        try { candidate = root && (root.conversation || root.uiConversation) || null; } catch (e) {}
+      var candidates = [];
+      try { if (root && typeof root.get === 'function') candidates.push(root.get('conversation')); } catch (e) {}
+      try { candidates.push(root && root.conversation); } catch (e) {}
+      for (var index = 0; index < candidates.length; index += 1) {
+        var candidate = candidates[index];
+        if (conversationServiceUsable(candidate)) { conversationApi = candidate; return candidate; }
       }
-      if (candidate) conversationApi = candidate;
-      return candidate;
+      // 不能把只有图片 URL 的 uiConversation 当草稿服务：它没有 createDrafts。
+      return null;
     }
     async function waitForConversationService() {
       for (var attempt = 0; attempt < 12; attempt += 1) {
         var service = currentConversationService();
         if (service && conversationServiceUsable(service)) return service;
+        await new Promise(function(resolve){setTimeout(resolve,100);});
+      }
+      return null;
+    }
+    function imageServiceUsable(service) {
+      return Boolean(service) && typeof service.imageUrl === 'function';
+    }
+    function currentImageService() {
+      if (imageServiceUsable(uiConversationApi)) return uiConversationApi;
+      var root = clientRootContext;
+      var candidates = [];
+      try { if (root && typeof root.get === 'function') candidates.push(root.get('uiConversation'), root.get('conversation')); } catch (e) {}
+      try { candidates.push(root && root.uiConversation, root && root.conversation); } catch (e) {}
+      if (conversationApi) candidates.push(conversationApi);
+      for (var index = 0; index < candidates.length; index += 1) {
+        var candidate = candidates[index];
+        if (imageServiceUsable(candidate)) { uiConversationApi = candidate; return candidate; }
+      }
+      return null;
+    }
+    async function waitForImageService() {
+      for (var attempt = 0; attempt < 12; attempt += 1) {
+        var service = currentImageService();
+        if (service && imageServiceUsable(service)) return service;
         await new Promise(function(resolve){setTimeout(resolve,100);});
       }
       return null;
@@ -45,8 +72,8 @@
     }
     async function resolveAttachmentSource(path) {
       const ref = attachmentFromPath(path);
-      const service = await waitForConversationService();
-      if (!ref || !service || !activeChatSessionId || typeof service.imageUrl !== 'function') {
+      const service = await waitForImageService();
+      if (!ref || !service || !activeChatSessionId || !imageServiceUsable(service)) {
         return Promise.reject(new Error('图片附件暂不可用'));
       }
       return Promise.resolve(service.imageUrl(activeChatSessionId, ref));

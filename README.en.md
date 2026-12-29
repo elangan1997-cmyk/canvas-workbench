@@ -2,11 +2,17 @@
 
 [简体中文](README.md) | **English**
 
-> A local-first AI image workstation inside DeepSeek Harness — zero subscription, bring your own API: generate, edit, and deliver from your own machine, with layer-level Photoshop/Illustrator round-trip as the premium edge.
+Select a reference on the DeepSeek Harness canvas and ask the agent for a set of poster concepts. Review each variation as it arrives. Send a selection to Photoshop or Illustrator, or pass it to the video canvas to connect a prompt, storyboard and output.
 
-**Generate with your own API, pay no subscription** — the full 「generate → edit → deliver」 chain inside DSH: chat-generated images **land on the canvas automatically**, layout on an infinite canvas, retouch/erase/deliver as editable PSD/AI, with every file staying on your own disk. Think of it as a **zero-subscription local AI design workstation**: the core pipeline without the platform fee — your cost is your own API usage — plus two things cloud products cannot offer: **layer-level PS/AI round-trip** and **editable file delivery**.
+**GitHub build [v1.9.64](https://github.com/elangan1997-cmyk/canvas-workbench/tree/v1.9.64)** · [Changelog](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/CHANGELOG.md) · [Video canvas](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/canvas-workbench/src/client/features/video-generation/README.md) · [Models and local rendering](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/docs/LOCAL-VIDEO-MODEL.md)
 
-**Latest: [`v1.9.60`](https://www.npmjs.com/package/canvas-workbench/v/1.9.60) (layered PSD/AI/SVG, chat canvas API, background batch jobs and Illustrator text alignment fixes)**. Recent highlights:
+For this build, use the tagged source above. The marketplace and [npm](https://www.npmjs.com/package/canvas-workbench) follow their own releases. The plugin has no subscription fee. Providers may charge for usage. Confirm that you can send the selected material before using a remote model.
+
+- **Multiple drafts** — Reuse the original reference for each variation. Import PSD previews in batches and keep the canvas in place while opening a conversation.
+- **Editable artwork** — Review text and placement before export to PSD, AI or SVG. Extraction and background repair depend on the source. Adobe round trips require a local installation of the corresponding app.
+- **Video** — Connect nodes, compare versions and pass assets between canvases. Local tools handle camera moves and montage. Generative video and speech require separate setup. Keep keys in local settings and out of chat.
+
+### Earlier versions
 
 - **Install channel fully fixed (1.9.42)**: market / npm installs now work out of the box (dependencies are auto-installed — no more "installed but the entry never shows up"); in-canvas **Check for Updates** upgrades in one click, even for same-day releases;
 - **"Add to canvas" everywhere (1.9.43–1.9.47)**: the native thumbnail strip and the file-card "Open with" menu in the new DSH desktop both offer one-click add-to-canvas; images produced through **any channel** — including retried generations where the agent switched tools or gateways — land on the canvas automatically; stale "failed" placeholders are cleared automatically once the image arrives and never resurrect; de-duplication now verifies **bytes (md5)**, so regenerated images are never wrongly blocked;

@@ -15,14 +15,22 @@ export function jobTrackingMiddleware(jobs, { routes = JOB_ROUTES } = {}) {
     return async (req, res, env) => {
       const job = jobs.create({ type, params: { route: spec.path, method: req.method } });
       jobs.start(job.id);
-      try {
-        await handler(req, res, env);
+      // OCR 等路由发完响应后还会异步清理临时文件。客户端此时已可查询任务。
+      const finish = () => {
+        if (jobs.get(job.id)?.status !== 'running') return;
         const status = Number(res.statusCode || 0);
         if (status >= 400) jobs.fail(job.id, Object.assign(new Error(`HTTP ${status}`), { code: 'HTTP_' + status }));
         else jobs.complete(job.id, { result: { status } });
+      };
+      res.once?.('finish', finish);
+      try {
+        await handler(req, res, env);
+        finish();
       } catch (err) {
         try { jobs.fail(job.id, err); } catch {}
         throw err;
+      } finally {
+        res.off?.('finish', finish);
       }
     };
   };

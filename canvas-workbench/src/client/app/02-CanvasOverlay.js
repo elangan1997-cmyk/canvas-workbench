@@ -1,6 +1,8 @@
     // Windows 官方桌面用自绘标题栏(顶部一条 -webkit-app-region:drag 拖拽区,
     // 右上是系统最小化/关闭按钮)。画布工具栏若与它同行,点击会被拖拽区吞掉
     // (实测:换行到第二行的按钮就能点)。检测到 Windows 时整体下移避开。
+    const IS_MAC_DESKTOP = /Mac/i.test(String(navigator.platform || navigator.userAgent)) &&
+      (window.location.protocol === 'dsh-app:' || /Electron/i.test(navigator.userAgent));
     const IS_WINDOWS_UI = /Windows/i.test(String(navigator.userAgent || ''));
     // 实测高度优先:应用的 [data-windows-titlebar] 标记元素 → 继承的 CSS 变量 → 经验值。
     // 不直接依赖 CSS var(某些装配下不继承到 overlay,1.9.2 在 Win 实机未生效)。
@@ -24,11 +26,212 @@
       return { height, source };
     };
 
+    const workbenchPaths = {
+      redo: 'M20 10l-5-5M20 10l-5 5M19 10H9a5 5 0 0 0 0 10h5',
+      disconnect: 'M3 4h6v6H3zM15 14h6v6h-6zM9 7h3M13 14v2a1 1 0 0 0 1 1h1M21 3L3 21',
+      layout: 'M2 4h7v6H2zM2 14h7v6H2zM15 9h7v6h-7zM9 7h3v10H9M12 12h3',
+      day: 'M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+      night: 'M20.5 14A9 9 0 1 1 10 3a8 8 0 0 0 10.5 11Z',
+      keys: 'M3 5h18v14H3zM6 9h.2m3.6 0h.2m3.6 0h.2m3.6 0h.2M6 12h.2m3.6 0h.2m3.6 0h.2m3.6 0h.2M8 15h8',
+      undo: 'M4 10l5-5M4 10l5 5M5 10h10a5 5 0 0 1 0 10h-4',
+      spark: 'M10 3l2.5 7L20 13l-7.5 2.5L10 23l-2.5-7.5L1 13l6.5-3zM19 2v6m-3-3h6',
+      graph: 'M3 4h6v6H3zM15 14h6v6h-6zM9 7h2a2 2 0 0 1 2 2v6a2 2 0 0 0 2 2',
+      transfer: 'M3 7h17l-4-4m4 4-4 4M21 17H4l4-4m-4 4 4 4',
+      compare: 'M12 2v20M9 5H3v14h6m6 0h6V5h-6',
+      import: 'M4 16v4h16v-4M12 15V3m-5 5 5-5 5 5',
+      mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6',
+      film: 'M3 5h18v14H3zM3 9h18M8 5l2 4M14 5l2 4M10 12l4 2-4 2z',
+      play: 'M6 4l13 8-13 8z', pause: 'M8 5v14m8-14v14',
+      trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+      chat: 'M20 4H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4l4 3v-3h8a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1ZM7 9h10M7 13h6',
+      minus: 'M5 12h14',
+      editType: 'M4 8V4h16v4M12 4v16M8 20h8',
+      stack: 'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+      left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', up: 'M6 15l6-6 6 6',
+      save: 'M4 3h12l5 5v13H3V3zM7 3v6h9V3M7 21v-8h10v8',
+      settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7zM13 15h4v4h-4z',
+      tag: 'M3 3h9l9 9-9 9-9-9zM8 8h.5', fit: 'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M7 8h10v8H7z',
+      zoom: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6M7 10h6M10 7v6',
+      tools: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+      board: 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 9h18M10 9v12',
+      down: 'm6 9 6 6 6-6', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6 6 18',
+      assets: 'M3 4h18v16H3zM3 17l5-5 4 4 5-6 4 5M9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+      tasks: 'M10 6h11M10 12h11M10 18h11M2 5l2 2 3-4M2 11l2 2 3-4M2 17l2 2 3-4',
+      arrange: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+      export: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+      more: 'M5 12h.1M12 12h.1M19 12h.1',
+      expand: 'M4 10V4h6M14 4h6v6M20 14v6h-6M10 20H4v-6',
+      shrink: 'M10 4v6H4M20 10h-6V4M14 20v-6h6M4 14h6v6',
+      folder: 'M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v11H3zM3 10h18',
+      search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM16 16l5 5',
+      refresh: 'M20 9a8 8 0 1 0-.5 7M20 4v6h-6'
+    };
+    function benchIcon(kind, size = 17) {
+      return React.createElement('svg', { viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: kind === 'more' ? 3.6 : 1.75, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+        React.createElement('path', { d: workbenchPaths[kind] }));
+    }
+    // Keep navigation in reading order without changing the scene's stacking order.
+    function imagesInReadingOrder(elements) {
+      const images = elements.filter(el => el.type === 'image' && !el.isDeleted && el.fileId &&
+        !el.customData?.dshPlaceholder && el.customData?.dshChatGenState !== 'processing')
+        .sort((a, b) => a.y - b.y);
+      const rows = [];
+      let row;
+      for (const image of images) {
+        if (!row || image.y - row[0].y > Math.max(2, row[0].height * .35)) {
+          row = [];
+          rows.push(row);
+        }
+        row.push(image);
+      }
+      return rows.flatMap(items => items.sort((a, b) => a.x - b.x));
+    }
+
+    // The 198px history group and 42px help button sit inside the frame.
+    // Allocate the remaining width continuously. At the narrowest sizes the
+    // strip moves one row up, retaining the same controls and thumbnail count.
+    function stripCapacity(width) {
+      return Math.max(3, Math.min(10, Math.floor((width - 472) / 36)));
+    }
+
+    // The strip subscribes to scene changes independently. Pan/zoom and drag frames
+    // never travel through React state, and only the visible thumbnails are decoded.
+    function ImageStrip({ bridge, snapshot, token, post, hidden, panelWidth }) {
+      const E = React.createElement;
+      const [items, setItems] = React.useState([]);
+      const [ids, setIds] = React.useState([]);
+      const [collapsed, setCollapsed] = React.useState(false);
+      const [cursor, setCursor] = React.useState('');
+      const strip = React.useRef(null);
+      React.useLayoutEffect(() => {
+        const select = (next) => {
+          setIds(old => old.length === next.length && old.every((v, i) => next[i] === v) ? old : next);
+          if (next.length) setCursor(old => next.includes(old) ? old : next[next.length - 1]);
+        };
+        const update = (scene) => {
+          const files = scene?.files || {};
+          const next = imagesInReadingOrder(scene?.elements || [])
+            .map(el => ({ id: el.id, name: el.customData?.dshFileName || '图片', url: files[el.fileId]?.dataURL || '' }));
+          setItems(old => next.length === old.length && next.every((v, i) =>
+            v.id === old[i].id && v.name === old[i].name && v.url === old[i].url) ? old : next);
+          select(next.filter(v => scene?.appState?.selectedElementIds?.[v.id]).map(v => v.id));
+        };
+        bridge.current = { update, select };
+        update(snapshot.current);
+        return () => { bridge.current = null; };
+      }, [bridge, snapshot]);
+      if (hidden || !items.length) return null;
+      const count = items.length;
+      const index = items.findIndex(v => v.id === cursor);
+      const capacity = panelWidth < 300 ? 2 : stripCapacity(panelWidth);
+      const start = Math.max(0, Math.min(index - Math.floor(capacity / 2), count - capacity));
+      const focus = (i, event, fit = false) => {
+        const item = items[(i + count) % count];
+        setCursor(item.id);
+        post({ type: 'focus-image', id: item.id, token: token.current, fit,
+          additive: !!(event?.shiftKey || event?.metaKey || event?.ctrlKey) });
+      };
+      const step = (delta, event) => focus(index < 0 ? (delta < 0 ? count - 1 : 0) : index + delta, event);
+      const control = (icon, text, onClick, extra) => E('button', { type: 'button', title: text, 'aria-label': text, onClick, ...extra }, benchIcon(icon, 16));
+      return E('nav', { className: 'cw-strip' + (collapsed ? ' is-folded' : ''), ref: strip, 'aria-label': '图片导航',
+        onKeyDown: e => {
+          if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+          e.preventDefault(); e.stopPropagation();
+          strip.current.focus({ preventScroll: true });
+          step(e.key === 'ArrowLeft' ? -1 : 1, e);
+        }, tabIndex: -1 },
+        collapsed ? E('button', { title: '展开图片导航', 'aria-label': '展开图片导航', onClick: () => setCollapsed(false) },
+          benchIcon('assets'), count, benchIcon('up', 13)) : E(React.Fragment, null,
+          count > 1 && control('left', '上一张图片', e => step(-1, e)),
+          items.slice(start, start + capacity).map((item, i) => E('button', {
+            type: 'button', className: 'cw-thumb', key: item.id, 'aria-pressed': ids.includes(item.id),
+            'aria-label': '定位第 ' + (start + i + 1) + ' 张图片 ' + item.name,
+            title: item.name + ' · 单击定位，双击放大，按住 Shift 多选',
+            onClick: e => { if (e.detail < 2) focus(start + i, e); },
+            onDoubleClick: () => focus(start + i, null, true)
+          }, item.url ? E('img', { src: item.url, alt: '', draggable: false, decoding: 'async' }) : benchIcon('assets'))),
+          count > 1 && control('right', '下一张图片', e => step(1, e)),
+          E('span', { className: 'cw-count', 'aria-live': 'polite' }, ids.length > 1 ? '已选 ' + ids.length : (index >= 0 ? (index + 1) + ' / ' + count : count + ' 张')),
+          control('fit', '适应全部内容', () => post({ type: 'fit-artboard', token: token.current })),
+          control('down', '收起图片导航', () => setCollapsed(true))
+        ));
+    }
+
+    function MaterialViewer({ item, items, dir, onChange, onClose, onInsert, compare }) {
+      const E = React.createElement;
+      const [reference, setReference] = React.useState(compare ? items[0] : null);
+      const [zoom, setZoom] = React.useState(false);
+      const dialog = React.useRef(null);
+      const keyOf = image => image.id || image.name;
+      const index = items.findIndex(v => keyOf(v) === keyOf(item));
+      const move = delta => {
+        if (items.length < 2) return;
+        let i = (index + delta + items.length) % items.length;
+        if (reference && keyOf(items[i]) === keyOf(reference)) i = (i + delta + items.length) % items.length;
+        onChange(items[i]);
+        setZoom(false);
+      };
+      React.useLayoutEffect(() => {
+        const origin = document.activeElement;
+        dialog.current.focus({ preventScroll: true });
+        return () => { if (origin?.isConnected) origin.focus({ preventScroll: true }); };
+      }, []);
+      const button = (name, icon, action, className, text) => E('button', {
+        title: name, 'aria-label': name, onClick: action, className, type: 'button'
+      }, benchIcon(icon, 17), text);
+      const photo = (image, pinned) => E('figure', { className: 'cw-view-photo' + (zoom ? ' is-large' : ''), key: keyOf(image),
+        onDoubleClick: () => setZoom(v => !v), title: '双击切换原始尺寸' },
+        E('img', { src: compare ? image.url : '/dsh-canvas/image?path=' + encodeURIComponent(dir + '/' + image.name), alt: image.name, draggable: false }),
+        reference && E('figcaption', null, (pinned ? '参考 · ' : '') + image.name));
+      return E('div', { className: 'dsh-materials-preview'+(compare?' cw-compare':''), role: 'dialog', 'aria-modal': !compare, 'aria-label': compare ? '画布图片对比' : '素材预览',
+        ref: dialog, tabIndex: -1, onClick: onClose, onKeyDown: event => {
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            event.preventDefault(); event.stopPropagation(); move(event.key === 'ArrowLeft' ? -1 : 1);
+          }
+          if (!compare && event.key === 'Tab') {
+            const list = dialog.current.querySelectorAll('button');
+            const i = Array.from(list).indexOf(document.activeElement);
+            event.preventDefault();
+            list[(i + (event.shiftKey ? -1 : 1) + list.length) % list.length]?.focus();
+          }
+        } },
+        E('div', { className: 'dsh-materials-preview-card', onClick: e => e.stopPropagation() },
+          E('header', { className: 'cw-view-head' },
+            E('strong', { title: item.name }, item.name),
+            button(zoom ? '适应窗口' : '原始尺寸', zoom ? 'fit' : 'zoom', () => setZoom(v => !v)),
+            button('关闭预览', 'close', onClose)),
+          E('div', { className: 'cw-view-stage' }, reference && photo(reference, true), photo(item, false)),
+          E('div', { className: 'dsh-materials-preview-bar' },
+            items.length > (reference ? 2 : 1) && button('上一张素材', 'left', () => move(-1)),
+            E('span', { 'aria-live': 'polite' }, (index + 1) + ' / ' + items.length),
+            items.length > (reference ? 2 : 1) && button('下一张素材', 'right', () => move(1)),
+            !compare && E('span', { className: 'dsh-materials-preview-info' },
+              (item.width && item.height ? item.width + ' × ' + item.height + ' · ' : '') + Math.max(1, Math.round(item.size / 1024)) + ' KB'),
+            E('span', { className: 'cw-spacer' }),
+            items.length > 1 && E('button', { 'aria-pressed': !!reference, title: reference ? '结束对比' : '固定当前图片，与其他图片对比',
+              onClick: () => {
+                if (reference) setReference(null);
+                else { setReference(item); move(1); }
+              } }, reference ? '结束对比' : '对比'),
+            onInsert && button('加入画布', 'plus', () => onInsert(item), 'cw-primary', '加入画布'))));
+    }
+
     function CanvasOverlay() {
       const [on, setOn] = React.useState(getMode());
       const [automationOpen, setAutomationOpen] = React.useState(false);
       const [automationActive, setAutomationActive] = React.useState(0);
+      const liveControl=React.useRef(null),graphControl=React.useRef(null);
+      const [controlProgress,setControlProgress]=React.useState(null);
       const automationCommandsRef = React.useRef(new Map());
+      const liveBatch = React.useRef(null);
+      const selectionSeq = React.useRef(0);
+      const [batchSelection, setBatchSelection] = React.useState([]);
+      const [batchStatus, setBatchStatus] = React.useState(null);
+      const [batchHidden, setBatchHidden] = React.useState('');
+      const [initialOperation, setInitialOperation] = React.useState('');
+      const syncSelection = ids => {
+        setBatchSelection(prev => ids.length === prev.length && ids.every((id, i) => id === prev[i]) ? prev : ids);
+      };
       const minimumChatWidth = 520;
       const clampPanelWidth = React.useCallback((value) => {
         const viewport = Math.max(720, window.innerWidth || 0);
@@ -40,6 +243,40 @@
         try { saved = Number(window.localStorage.getItem(PANEL_WIDTH_KEY) || 0); } catch (err) {}
         return clampPanelWidth(saved > 0 ? saved : window.innerWidth * 0.5);
       });
+      const [expanded, setExpanded] = React.useState(false);
+      const [videoMode, setVideoMode] = React.useState(false);
+      const [transfer, setTransfer] = React.useState(null);
+      const [comparing, setComparing] = React.useState(null);
+      const imagePicker = React.useRef(null), pickerToken = React.useRef(null);
+      const transferLock = React.useRef(false);
+      const [sendingImages,setSendingImages] = React.useState(false);
+      // Keep both canvases and the dock in sync without changing DSH itself.
+      const manualTheme = React.useRef(null);
+      const [videoDim, setVideoDim] = React.useState(() => {
+        try {
+          const prior = localStorage.getItem('dsh.video.dark');
+          if (prior && localStorage.getItem('dsh-canvas-bg-follow-system') !== '1') manualTheme.current = prior !== 'no';
+        } catch {}
+        return manualTheme.current ?? document.body.hasAttribute('data-ds-dark-theme');
+      });
+      const toggleVideoDim = () => {
+        manualTheme.current = !videoDim;
+        bgFollowSystemRef.current = false;
+        setCanvasBgFollowSystem(false);
+        setVideoDim(!videoDim);
+        try {
+          localStorage.setItem('dsh.video.dark', videoDim ? 'no' : 'yes');
+          localStorage.setItem('dsh-canvas-bg-follow-system','0');
+        } catch {}
+        pushDshTheme();
+      };
+      const [videoTarget, setVideoTarget] = React.useState(null);
+      const [videoOpened, setVideoOpened] = React.useState(false);
+      const videoBridge = React.useRef(null);
+      const [chatMode, setChatMode] = React.useState('compose');
+      const [savePhase, setSavePhase] = React.useState('');
+      const [projectSearch, setProjectSearch] = React.useState('');
+      const [sceneBusy, setSceneBusy] = React.useState(false);
       const [status, setStatus] = React.useState('loading');
       const [feedback, setFeedback] = React.useState('');
       const [removeProgress, setRemoveProgress] = React.useState(null);
@@ -54,28 +291,35 @@
       }, [projectInfo.project]);
       // 聊天生图状态轮询:宿主是生成起止与产出路径的唯一权威来源。
       // 自动上画布开启时:active 增长 → 在画布里创建与「编辑图片」同款的
-      // 生成中占位元素(斜纹+转圈 SVG,占据图片即将落地的位置);完成路径
+      // 按请求比例预留位置的生成卡片;完成路径
       // → 原位替换为真实图片;active 归零后的孤儿占位 → 标记失败。
       // 没有占位可替换时(占位被用户删掉)回退到普通自动加入。
       const chatPendingRef = React.useRef([]);
       const chatHandledRef = React.useRef(new Set());
       const chatProjectAskedRef = React.useRef({ sessionId: '', asked: false });
       const openProjectListRefHolder = React.useRef(null);
+      // 判重用文件指纹:失败返回 ''(视为无法确认,不拦截,宁可多上不漏图)。
+      const fileDigestOf = (p) => fetch('/dsh-canvas/file-digest?path=' + encodeURIComponent(p), { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => (d && d.ok && d.md5) ? String(d.md5) : '')
+        .catch(() => '');
       React.useEffect(() => {
         if (!on) { chatPendingRef.current = []; return; }
         let stopped = false;
         const tokenOf = () => Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 9);
-        // 判重用文件指纹:失败返回 ''(视为无法确认,不拦截,宁可多上不漏图)。
-        const fileDigestOf = (p) => fetch('/dsh-canvas/file-digest?path=' + encodeURIComponent(p), { cache: 'no-store' })
-          .then((r) => r.json())
-          .then((d) => (d && d.ok && d.md5) ? String(d.md5) : '')
-          .catch(() => '');
+        const slotIdFor = (s) => 'e_chat_pending_' + s.batchId + '_' + s.index;
+        const slotState = new Map();
         const tick = async () => {
+          if (tick.active || switchingProject.current) return;
+          tick.active = true;
+          const scope = projectRef.current;
+          const scene = canvasLoadToken.current;
           try {
-            const res = await fetch('/dsh-canvas/generation-status', { headers: { accept: 'application/json' } });
+            const query = new URLSearchParams({ sessionId: scope.sessionId || '', project: scope.project || '' });
+            const res = await fetch('/dsh-canvas/generation-status?' + query, { headers: { accept: 'application/json' } });
             if (!res.ok) return;
             const data = await res.json();
-            if (stopped) return;
+            if (stopped || scene !== canvasLoadToken.current || scope.sessionId !== projectRef.current.sessionId) return;
             const active = Number(data.active) || 0;
             const pending = chatPendingRef.current;
             const chatCtx = projectRef.current || {};
@@ -102,14 +346,6 @@
               // 后再绑定项目,积压的队列会把整批图倒进画布,违背用户选择。
               if (otherChannelImageQueue.length) otherChannelImageQueue.splice(0, otherChannelImageQueue.length);
               return;
-            }
-            if (canvasAutoAddEnabled()) {
-              // 占位数量对齐进行中数量(用户删掉的占位不重建,完成时走回退)
-              while (pending.length < active) {
-                const id = 'e_chat_pending_' + tokenOf();
-                post({ type: 'chat-gen-placeholder', id, index: pending.length, subtitle: active > 1 ? '批量生成中 ×' + active + ',完成后自动加入画布' : '完成后自动加入画布' });
-                pending.push(id);
-              }
             }
             if (Array.isArray(data.completed) && canvasAutoAddEnabled()) {
               for (const item of data.completed) {
@@ -138,12 +374,15 @@
                   const elName = String(item.customData.dshFileName || '').toLowerCase().replace(/(-\d+)+(?=\.[a-z]+$)/i, '').replace(/\.[a-z0-9]+$/i, '');
                   if (dispatchName && elName === dispatchName) {
                     const digests = await Promise.all([fileDigestOf(path), elPath ? fileDigestOf(elPath) : Promise.resolve('')]);
+                    if (stopped || scene !== canvasLoadToken.current) { chatHandledRef.current.delete(path); return; }
                     if (digests[0] && digests[0] === digests[1]) { alreadyOnCanvas = true; break; }
                   }
                 }
                 if (alreadyOnCanvas) continue;
                 const name = imageName(path) || '聊天生成.png';
-                const slotId = pending.shift();
+                // Separate concurrent requests can finish out of order.
+                const slotIndex = item.batchId && Array.isArray(data.slots) ? pending.indexOf(slotIdFor(item)) : 0;
+                const slotId = slotIndex >= 0 ? pending.splice(slotIndex, 1)[0] : null;
                 if (slotId) {
                   post({ type: 'chat-gen-resolve', id: slotId, url: '/dsh-canvas/image?path=' + encodeURIComponent(path), path, name });
                 } else {
@@ -199,6 +438,26 @@
                 clearFailedChatPlaceholders();
               }
             }
+            if (canvasAutoAddEnabled()) {
+              // Scope by batch, not a global FIFO. Keep in-flight placeholders through archive latency.
+              for (const id of slotState.keys()) if (!pending.includes(id)) slotState.delete(id);
+              const slots = Array.isArray(data.slots) ? data.slots : [];
+              for (const slot of slots) {
+                const id = slotIdFor(slot);
+                if (!pending.includes(id)) {
+                  post({ type: 'chat-gen-placeholder', id, ...slot });
+                  pending.push(id);
+                } else if (slotState.get(id) === true && !slot.queued) {
+                  post({type: 'chat-gen-start', id, startedAt: slot.startedAt});
+                }
+                slotState.set(id, slot.queued);
+              }
+              while (!slots.length && pending.length < active) {
+                const id = 'e_chat_pending_' + tokenOf();
+                post({type: 'chat-gen-placeholder', id, imageSize: chatRatioSettings.snapshot().imageSize});
+                pending.push(id);
+              }
+            }
             // 生成全部结束但仍有占位:完成环里还有未处理路径说明结果正在归档/在途,
             // 不能判死;只有确实没有任何在途结果时才留观 10 秒后标记失败
             // (外置盘归档 + v4 会话写入可能超过旧 4 秒窗口,曾把好占位误判成失败)。
@@ -219,16 +478,21 @@
               window.clearTimeout(tick.settleTimer);
               tick.settleTimer = null;
             }
-          } catch (err) {}
+          } catch (err) {} finally { tick.active = false; }
         };
-        tick();
-        const timer = window.setInterval(tick, 2000);
+        const cycle = async () => {
+          await tick();
+          if (!stopped) timer = window.setTimeout(cycle, chatPendingRef.current.length ? 750 : 1850);
+        };
+        let timer;
+        cycle();
         return () => {
           stopped = true;
-          window.clearInterval(timer);
+          window.clearTimeout(timer);
+          chatPendingRef.current = [];
           if (tick.settleTimer) window.clearTimeout(tick.settleTimer);
         };
-      }, [on]);
+      }, [on, projectInfo.sessionId, projectInfo.project]);
       const [projectDialog, setProjectDialog] = React.useState(null);
       const [projectList, setProjectList] = React.useState({ loading: false, items: [], error: '' });
       const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
@@ -237,23 +501,50 @@
       const refreshUpdateInfo = (silent) => {
         fetch('/dsh-canvas/update-check', { cache: 'no-store' }).then((r) => r.json()).then((d) => {
           setUpdateInfo(d);
+          if (!silent && !d?.ok && !d?.current) { setFeedback('⚠ 未能获取更新信息'); return; }
           if (!silent && d) {
-            setFeedback(d.hasUpdate ? '🔄 发现新版本 ' + d.latest + '（更多菜单可一键更新）' : '✓ 已是最新版 ' + (d.current || ''));
+            setFeedback(d.hasUpdate ? '发现新版本 ' + d.latest + '（更多菜单可一键更新）' : '✓ 已是最新版 ' + (d.current || ''));
           }
-        }).catch(() => {});
+        }).catch(() => { if (!silent) setFeedback('⚠ 检查更新失败，请稍后重试'); });
       };
       React.useEffect(() => {
         let last = 0;
         try { last = Number(window.localStorage.getItem('dsh-canvas-update-checked-at') || 0); } catch (err) {}
         if (Date.now() - last < 24 * 60 * 60 * 1000) return undefined;
         try { window.localStorage.setItem('dsh-canvas-update-checked-at', String(Date.now())); } catch (err) {}
-        const timer = window.setTimeout(() => refreshUpdateInfo(false), 6000);
+        const timer = window.setTimeout(() => refreshUpdateInfo(true), 6000);
         return () => window.clearTimeout(timer);
       }, []);
       // Adobe 桥接安装状态：默认按"已装"处理不显示安装按钮，打开「更多」菜单时查一次实际状态，
       // 缺菜单脚本 / CEP 面板才显示对应安装入口（装完按钮即消失，避免常驻三个一次性动作）。
       const [adobeInstall, setAdobeInstall] = React.useState({ scriptsInstalled: true, cepInstalled: true });
       const [imageSettings, setImageSettings] = React.useState(null);
+      const [modelDialog, setModelDialog] = React.useState('');
+      const [incomingSetup, setIncomingSetup] = React.useState(null);
+      const [modelSetup, setModelSetup] = React.useState(null);
+      const handledSetup = React.useRef('');
+      const imageSettingsRequest = React.useRef(0);
+      const closeModelSettings = () => {
+        setModelSetup(null);
+        imageSettingsRequest.current++;
+        setImageSettings(null);
+        setModelDialog('');
+      };
+      const openVideoSettings = () => { setMoreMenuOpen(false); setModelDialog('video'); };
+      const openVoiceSettings = () => { setMoreMenuOpen(false); setModelDialog('voice'); };
+      React.useEffect(() => {
+        closeModelSettings();
+        setIncomingSetup(item => item?.sessionId === projectInfo.sessionId ? item : null);
+      }, [projectInfo.sessionId]);
+      React.useEffect(() => {
+        if (!on) { closeModelSettings(); return; }
+        window.addEventListener('dsh-canvas:open-video-settings', openVideoSettings);
+        window.addEventListener('dsh-canvas:open-voice-settings', openVoiceSettings);
+        return () => {
+          window.removeEventListener('dsh-canvas:open-video-settings', openVideoSettings);
+          window.removeEventListener('dsh-canvas:open-voice-settings', openVoiceSettings);
+        };
+      }, [on]);
       const [toolchain, setToolchain] = React.useState(null);
       React.useEffect(() => {
         fetch('/dsh-canvas/toolchain-status').then((r) => r.json()).then((d) => { if (d && d.ok) setToolchain(d.status); }).catch(() => {});
@@ -271,7 +562,20 @@
       const canvasLoadToken = React.useRef('');
       const newLoadToken = () => 'lt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const postSceneLoad = (snapshot) => {
+        switchingProject.current = true;
+        if (!frameReady.current) return; // ready 会读取当前绑定，不能在 Excalidraw 初始化前还原。
+        setSceneBusy(true);
+        setStatus('ready');
         canvasLoadToken.current = newLoadToken();
+        photoshopWatch.current = null;
+        setTextRebuild(null);
+        if (removeProgressTimer.current) {
+          clearInterval(removeProgressTimer.current);
+          removeProgressTimer.current = null;
+          setRemoveProgress(null);
+        }
+        committed.current = canvasSaveCursor(snapshot, canvasLoadToken.current);
+        setSavePhase(committed.current.revision ? 'saved' : '');
         // 加载侧清扫(与落盘侧剥离同一原则,1.9.2「瞬时态绝不随快照复活」的补全):
         // 历史快照里存活的聊天生图「生成中/失败」占位卡是上一会话的瞬时态——
         // 用户删除失败卡后切换/重启,删除在保存竞赛中丢失会致其整批还魂。加载时
@@ -285,7 +589,7 @@
           });
           if (live.length !== elements.length) snapshot = { ...snapshot, elements: live };
         }
-        post({ type: 'load', snapshot: JSON.stringify(snapshot), token: canvasLoadToken.current });
+        post({ type: 'load', snapshot, deltaFiles:true, token: canvasLoadToken.current });
       };
       const switchingProject = React.useRef(false);
       // —— 素材库：独立于画布项目的自定义目录，支持最近访问与双向拖拽 ——
@@ -309,6 +613,8 @@
       const [materialSelection, setMaterialSelection] = React.useState([]);
       const [materialSelectMode, setMaterialSelectMode] = React.useState(false);
       const [materialPreview, setMaterialPreview] = React.useState(null);
+      const previewTimer = React.useRef(null);
+      React.useEffect(() => () => clearTimeout(previewTimer.current), [materials?.dir, materialSelectMode, on]);
       const [materialDropActive, setMaterialDropActive] = React.useState(false);
       const [materialControlsOpen, setMaterialControlsOpen] = React.useState(false);
       // —— 素材整理：排序方式（本地记忆）+ 颜色标记与按色筛选 ——
@@ -318,6 +624,15 @@
       const [materialTagFilter, setMaterialTagFilter] = React.useState('');
       const [materialTags, setMaterialTags] = React.useState({});
       const [materialTagMenu, setMaterialTagMenu] = React.useState(null);
+      const materialRead = React.useRef(0);
+      const latestMaterialSave = React.useRef(null);
+      const closeMaterials = () => {
+        materialRead.current++;
+        setMaterials(null);
+        setMaterialPreview(null);
+        setMaterialTagMenu(null);
+        setMaterialDropActive(false);
+      };
       const canvasMaterialDrag = React.useRef([]);
       const rememberMaterialDirectory = (dir) => {
         const path = String(dir || '').trim();
@@ -330,25 +645,36 @@
       };
       const loadMaterialDirectory = async (dir, options) => {
         const current = projectRef.current;
+        const request = ++materialRead.current;
         const params = new URLSearchParams();
         if (dir) params.set('dir', dir);
         else if (current.cwd) params.set('cwd', current.cwd);
         if (!params.toString()) throw new Error('请先选择素材库文件夹');
-        const r = await fetch('/dsh-canvas/materials?' + params.toString());
-        const data = await r.json();
-        if (!r.ok || !data.ok) throw new Error(data.error || '读取失败');
-        rememberMaterialDirectory(data.dir);
-        setMaterialSelection([]);
-        setMaterialPreview(null);
-        setMaterials({ dir: data.dir, files: data.files || [], busy: false, error: '' });
-        // 颜色标记按目录读取；读取失败不阻断列表，仅退化为无标记状态。
+        setMaterials(prev => prev && { ...prev, busy: true, error: '' });
         try {
-          const tr = await fetch('/dsh-canvas/materials/tags?dir=' + encodeURIComponent(data.dir));
-          const td = await tr.json();
-          setMaterialTags(tr.ok && td.ok && td.tags ? td.tags : {});
-        } catch (err) { setMaterialTags({}); }
-        if (!(options && options.silent)) setFeedback('✓ 已切换素材库：' + basename(data.dir));
-        return data;
+          const r = await fetch('/dsh-canvas/materials?' + params.toString());
+          const data = await r.json();
+          if (!r.ok || !data.ok) throw new Error(data.error || '读取失败');
+          if (materialRead.current !== request) return;
+          rememberMaterialDirectory(data.dir);
+          setMaterialTags({});
+          setMaterialTagMenu(null);
+          if (dir !== materials?.dir) { setMaterialTagFilter(''); setMaterialQuery(''); }
+          setMaterialSelection([]);
+          setMaterialPreview(null);
+          setMaterials({ dir: data.dir, files: data.files || [], busy: false, error: '' });
+          // 颜色标记按目录读取；读取失败不阻断列表，仅退化为无标记状态。
+          try {
+            const tr = await fetch('/dsh-canvas/materials/tags?dir=' + encodeURIComponent(data.dir));
+            const td = await tr.json();
+            if (request !== materialRead.current) return;
+            setMaterialTags(tr.ok && td.ok && td.tags ? td.tags : {});
+          } catch (err) { if (request !== materialRead.current) return; setMaterialTags({}); }
+          if (!(options && options.silent)) setFeedback('✓ 已切换素材库：' + basename(data.dir));
+          return data;
+        } catch (err) {
+          if (request === materialRead.current) setMaterials(prev => prev && { ...prev, busy: false, error: String(err.message || err) });
+        }
       };
       const openMaterials = async () => {
         const current = projectRef.current;
@@ -374,9 +700,11 @@
         } catch (err) {}
       };
       const chooseMaterialDirectory = async () => {
+        const request = materialRead.current;
         try {
           const r = await fetch('/dsh-canvas/materials/select', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
           const data = await r.json();
+          if (request !== materialRead.current) return;
           if (!r.ok || !data.ok) throw new Error(data.error || '选择失败');
           setMaterials((prev) => prev ? { ...prev, busy: true, error: '' } : prev);
           await loadMaterialDirectory(data.dir);
@@ -394,6 +722,7 @@
         } catch (err) { setFeedback('⚠ 无法打开素材目录：' + String(err.message || err)); }
       };
       const saveMaterialItems = async (items, sourceLabel) => {
+        const request = materialRead.current;
         const current = projectRef.current;
         const dir = (materials && materials.dir) || materialLibrary.current;
         if (!dir && !current.cwd) throw new Error('请先选择素材库文件夹');
@@ -407,16 +736,19 @@
           saved += 1;
         }
         setFeedback('✓ ' + (sourceLabel || '已存入当前素材库') + ' ' + saved + ' 项');
+        if (materialRead.current !== request) return saved;
         if (materials) await refreshMaterials(dir);
         else await openMaterials();
         return saved;
       };
+      latestMaterialSave.current = saveMaterialItems;
       const addSelectedToLibrary = async () => {
         const current = projectRef.current;
         if (!current.project) { setFeedback('⚠ 请先打开一个画布项目'); return; }
         setMaterials((prev) => prev ? { ...prev, busy: true, error: '' } : prev);
         try {
           const snapshot = await requestLiveSnapshot();
+          if (!snapshot) throw new Error('画布暂不可用，请稍后重试');
           const appState = snapshot && snapshot.appState ? snapshot.appState : {};
           const selectedIds = appState.selectedElementIds || {};
           const selected = (snapshot.elements || []).filter((x) => x && x.type === 'image' && !x.isDeleted && selectedIds[x.id]);
@@ -432,16 +764,18 @@
       };
       const sendMaterialToCanvas = (item) => {
         if (!item) return;
+        if (!projectRef.current.project) { setFeedback('请先打开画布项目'); return; }
         const path = materials.dir + '/' + item.name;
-        post({ type: 'add-image', explicit: true, url: '/dsh-canvas/image?path=' + encodeURIComponent(path), path, name: item.name });
-        setFeedback('✓ 已发送到画布：' + item.name);
+        pendingRef.current.push({ url: '/dsh-canvas/image?path=' + encodeURIComponent(path), path, name: item.name, managed: true });
+        flushPending();
+        closeMaterials();
       };
       const selectedMaterials = materials ? materials.files.filter((item) => materialSelection.includes(item.name)) : [];
       // 应用标记颜色过滤与排序：默认按修改时间倒序（服务端顺序），
       // 可切换按类型（同类型内仍按时间）、像素数、文件大小、文件名整理。
       const materialPixels = (item) => (item.width && item.height ? item.width * item.height : 0);
       const materialExt = (item) => ((/\.[a-z0-9]+$/i.exec(item.name) || [''])[0] || '').toLowerCase();
-      const filteredMaterials = materials ? materials.files
+      const filteredMaterials = React.useMemo(() => materials ? materials.files
         .filter((item) => {
           const query = materialQuery.trim().toLocaleLowerCase();
           if (query && !item.name.toLocaleLowerCase().includes(query)) return false;
@@ -457,8 +791,9 @@
               : materialSort === 'bytes'
                 ? (a, b) => ((b.size || 0) - (a.size || 0)) || ((b.mtime || 0) - (a.mtime || 0))
                 : (a, b) => (b.mtime || 0) - (a.mtime || 0))
-        ) : [];
+        ) : [], [materials?.files, materialQuery, materialTagFilter, materialTags, materialSort]);
       const applyMaterialTag = async (names, color) => {
+        const request = materialRead.current;
         if (!materials || !materials.dir || !Array.isArray(names) || !names.length) return;
         try {
           const r = await fetch('/dsh-canvas/materials/tag', {
@@ -467,6 +802,7 @@
           });
           const data = await r.json();
           if (!r.ok || !data.ok) throw new Error(data.error || '标记失败');
+          if (request !== materialRead.current) return;
           setMaterialTags(data.tags || {});
           setFeedback('✓ 已' + (color ? '标记为 ' + ((MATERIAL_TAG_COLORS.find((c) => c.id === color) || {}).label || color) + '色 ' : '清除标记 ') + names.length + ' 项');
         } catch (err) { setFeedback('⚠ 更新颜色标记失败：' + String((err && err.message) || err)); }
@@ -479,8 +815,13 @@
       };
       const addSelectedMaterialsToCanvas = () => {
         if (!selectedMaterials.length) return;
-        selectedMaterials.forEach(sendMaterialToCanvas);
-        setFeedback('✓ 已加入画布 ' + selectedMaterials.length + ' 项');
+        if (!projectRef.current.project) { setFeedback('请先打开画布项目'); return; }
+        for (const item of selectedMaterials) {
+          const path = materials.dir + '/' + item.name;
+          pendingRef.current.push({ url: '/dsh-canvas/image?path=' + encodeURIComponent(path), path, name: item.name, managed: true });
+        }
+        flushPending();
+        closeMaterials();
       };
       const attachSelectedMaterialsToChat = async () => {
         if (!selectedMaterials.length) return;
@@ -504,8 +845,9 @@
         } catch (err) { setFeedback('⚠ 发送到聊天失败：' + String(err.message || err)); }
       };
       const deleteSelectedMaterials = async () => {
-        if (!selectedMaterials.length || !window.confirm('从素材库删除选中的 ' + selectedMaterials.length + ' 项？\n不会影响已经放入画布的图片。')) return;
+        if (!selectedMaterials.length || !window.confirm('永久删除素材库中的源文件，共 ' + selectedMaterials.length + ' 项？\n仍引用这些文件的画布可能无法显示对应图片。')) return;
         const current = projectRef.current;
+        const request = materialRead.current;
         setMaterials((prev) => prev ? { ...prev, busy: true, error: '' } : prev);
         try {
           for (const item of selectedMaterials) {
@@ -515,7 +857,7 @@
           }
           setMaterialSelection([]);
           setFeedback('✓ 已从素材库删除 ' + selectedMaterials.length + ' 项');
-          await refreshMaterials();
+          if (request === materialRead.current) await refreshMaterials();
         } catch (err) { setMaterials((prev) => prev ? { ...prev, busy: false, error: String(err.message || err) } : prev); }
       };
       const materialTransferHas = (dataTransfer, type) => Array.from(dataTransfer && dataTransfer.types || []).includes(type);
@@ -567,7 +909,10 @@
       const frameReady = React.useRef(false);
       const stateLoaded = React.useRef(false);
       const pendingRef = React.useRef([]);
+      const imageStrip = React.useRef(null);
+      const [editorVisible, setEditorVisible] = React.useState(false);
       const latestSnapshot = React.useRef(null);
+      const committed = React.useRef({ token: '', revision: 0 });
       const saveTimer = React.useRef(null);
       const saveInFlight = React.useRef(null);
       const saveChain = React.useRef(Promise.resolve());
@@ -583,6 +928,7 @@
       // 重启不重拍——否则重启前刚生成/拷入的新文件会被当成历史、永远不再上画布。
       const autoAddBaseline = React.useRef(null);
       const materializingImages = React.useRef(new Set());
+      const importQueue = React.useRef(Promise.resolve());
       const finderRemovingIds = React.useRef(new Set());
       const archivedImages = React.useRef(new Map());
       const restoringImages = React.useRef(new Set());
@@ -605,9 +951,9 @@
 
       // 设计模式开：聊天内容让出右侧 width 像素（真实分栏，不遮挡）
       React.useEffect(() => {
-        if (on) applyFramePadding(width);
+        if (on && !expanded) applyFramePadding(width);
         else applyFramePadding(0);
-      }, [on, width]);
+      }, [on, width, expanded]);
       // Host 端聊天 imagegen 代理据此决定是否接管请求，以及把生成原图
       // 归档到哪个画布项目。切换聊天、项目或设计模式后立即刷新上下文。
       React.useEffect(() => {
@@ -638,12 +984,150 @@
         return () => window.removeEventListener('resize', onViewportResize);
       }, [clampPanelWidth]);
 
+      // Acknowledge a delivered output only after the source board has durably
+      // saved it. Replaying an interrupted delivery must not recreate a deleted result.
+      React.useEffect(() => {
+        const { project, sessionId } = projectInfo;
+        setBatchStatus(null); setBatchHidden('');
+        if (!on || !project || !sessionId || sceneBusy || status !== 'ready') return;
+        const token = canvasLoadToken.current;
+        const controller = new AbortController();
+        const active = () => !controller.signal.aborted && !switchingProject.current && token === canvasLoadToken.current &&
+          project === projectRef.current.project && sessionId === projectRef.current.sessionId;
+        const scope = { project, sessionId };
+        const endpoint = '/dsh-canvas/automation/live';
+        const pending = new Map(), saved = new Set(), savedPaths = new Set(), seen = new Set();
+        let timer, busy = false, again = false, signature = '', notified = 0, finishedAt = 0;
+        const remember = snapshot => {
+          savedPaths.clear();
+          for (const item of snapshot?.elements || []) {
+            const data = item.customData;
+            if (item.isDeleted) continue;
+            if (data?.dshAutomationOutputId) saved.add(data.dshAutomationOutputId);
+            if (data?.dshSourcePath) savedPaths.add(data.dshSourcePath);
+          }
+        };
+        remember(latestSnapshot.current);
+        const wake = (ms = 40) => {
+          if (!active()) return;
+          if (busy) { again = true; return; }
+          clearTimeout(timer);
+          timer = setTimeout(sync, ms);
+        };
+        const sync = async () => {
+          if (!active() || busy) return;
+          busy = true;
+          let interval = 1900;
+          try {
+            const res = await fetch(endpoint + '?' + new URLSearchParams(scope), { cache: 'no-store', signal: controller.signal });
+            const data = await res.json();
+            if (!active() || !data.ok || !Array.isArray(data.value)) return;
+            const cards = [], now = Date.now();
+            let running = 0, review = 0, importing = 0;
+            const jobs = data.value;
+            const elements = jobs.length ? latestSnapshot.current?.elements || [] : [];
+            const ids = new Set(elements.filter(e => !e.isDeleted).map(e => e.id));
+            const byOutput = new Map(elements.filter(e => e.customData?.dshAutomationOutputId).map(e => [e.customData.dshAutomationOutputId, e]));
+            const acknowledgements = [];
+            let slots = 3 - [...pending.values()].filter(v => v.deadline > now && !v.error).length;
+            for (const job of jobs) {
+              const outputIds = [];
+              for (const item of job.items) {
+                const card = { ...item, id: job.id + '-' + item.id };
+                delete card.outputs;
+                if (['queued', 'running', 'cancelling'].includes(item.status)) running++;
+                else if (item.status !== 'completed') review++;
+                for (const output of item.outputs) {
+                  if (saved.has(output.id) || savedPaths.has(output.path)) {
+                    outputIds.push(output.id);
+                    pending.delete(output.id);
+                    continue;
+                  }
+                  importing++;
+                  const attempt = pending.get(output.id);
+                  if (!ids.has(item.sourceId) || attempt?.error && attempt.deadline > now) {
+                    card.status = 'needs_review';
+                    card.detail = attempt?.error || '原图已移除，可在任务中打开结果';
+                    review++;
+                    continue;
+                  }
+                  if (byOutput.has(output.id) || attempt?.deadline > now || slots <= 0) continue;
+                  slots--;
+                  pending.set(output.id, { deadline: now + 30000 });
+                  const path = output.path;
+                  const url = '/dsh-canvas/' + (/\.(psd|ai|pdf|svg)$/i.test(path) ? 'preview' : 'image') + '?path=' + encodeURIComponent(path);
+                  post({ ...output, type: 'automation-output', token, sourceId: item.sourceId, url });
+                }
+                if (card.status !== 'completed' && ids.has(item.sourceId)) cards.push(card);
+              }
+              if (outputIds.length) acknowledgements.push({ ...scope, id: job.id, outputIds });
+            }
+            const key = jobs.map(j => j.id).join(',');
+            const next = JSON.stringify(cards);
+            if (signature !== next) {
+              signature = next;
+              post({ type: 'automation-progress', items: cards, token });
+            }
+            if (running || importing || review) {
+              interval = running || importing > review ? 520 : 2500;
+              const status = { key, running, importing, review, count: notified };
+              setBatchStatus(prev => prev && Object.keys(status).every(k => prev[k] === status[k]) ? prev : status);
+            } else if (notified && now - finishedAt < 8500) {
+              setBatchStatus(prev => prev?.done === notified ? prev : { key: 'done-' + finishedAt, done: notified });
+            } else {
+              setBatchStatus(null); notified = 0;
+            }
+            for (const body of acknowledgements) {
+              if (!active()) return;
+              const response = await fetch(endpoint + '-ack', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body), signal: controller.signal });
+              if (response.ok) interval = 180;
+            }
+          } catch { /* Temporary host disconnects keep unconfirmed outputs replayable. */ }
+          finally {
+            busy = false;
+            if (active()) wake(again ? 40 : interval);
+            again = false;
+          }
+        };
+        liveBatch.current = { wake,
+          saved(snapshot) { if (!active()) return; remember(snapshot); if (pending.size) wake(); },
+          result(d) {
+            if (!active() || token !== d.token || !pending.has(d.id)) return;
+            if (d.ok) {
+              if (!seen.has(d.id)) { notified++; finishedAt = Date.now(); seen.add(d.id); }
+            } else pending.set(d.id, { error: d.error || '暂时无法打开结果', deadline: Date.now() + 30000 });
+            wake(200);
+          }
+        };
+        wake(50);
+        return () => {
+          controller.abort(); clearTimeout(timer); liveBatch.current = null;
+          post({ type: 'automation-progress', token, items: [] });
+        };
+      }, [on, projectInfo.sessionId, projectInfo.project, sceneBusy, status]);
+
       // 所有 canvas.json 写入都串行化。特别是同一项目被两个聊天窗口
       // 先后打开时，不能让较早的旧快照在较新的快照之后完成写入。
+      // 基线是最后一次由主机确认的版本，不能使用还在防抖队列里的编辑时间。
       const queueStateSave = (snapshot, cwd, project) => {
-        if (!snapshot || !project) return Promise.resolve();
-        const task = saveChain.current.catch(() => {}).then(() => saveState(snapshot, cwd, project));
-        saveChain.current = task.catch(() => {});
+        const cursor = committed.current;
+        const revision = Number(snapshot?.dshMeta?.revision || 0);
+        const task = saveChain.current.then(async () => {
+          if (!project || !snapshot || cursor !== committed.current || switchingProject.current) return;
+          if (revision && revision <= cursor.revision) return;
+          setSavePhase('saving');
+          const value = await saveState({ ...snapshot, dshMeta: { ...snapshot.dshMeta, baseRevision: cursor.revision } }, cwd, project, cursor);
+          cursor.revision = Number(value.savedAt || revision);
+          if (value.ok && !value.stale && cursor === committed.current) liveBatch.current?.saved(snapshot);
+          if (cursor === committed.current) setSavePhase(latestSnapshot.current?.dshMeta?.revision > cursor.revision ? 'dirty' : 'saved');
+          return value;
+        });
+        saveChain.current = task.catch(err => {
+          if (cursor !== committed.current) return;
+          setSavePhase('error');
+          setFeedback('⚠ 未保存：' + String(err.message || err));
+        });
         return task;
       };
       const saveNow = () => {
@@ -659,7 +1143,7 @@
         const cwd = current.cwd;
         const project = current.project;
         let flight;
-        flight = queueStateSave(snapshot, cwd, project).finally(() => {
+        flight = queueStateSave(snapshot, cwd, project).catch(() => {}).finally(() => {
           if (saveInFlight.current !== flight) return;
           saveInFlight.current = null;
           if (saveQueued.current) {
@@ -671,6 +1155,7 @@
         return flight;
       };
       const scheduleSave = () => {
+        setSavePhase('dirty');
         clearTimeout(saveTimer.current);
         saveTimer.current = setTimeout(saveNow, 1500);
       };
@@ -680,15 +1165,19 @@
         clearTimeout(saveTimer.current);
         saveTimer.current = null;
         const current = projectRef.current;
-        if (!latestSnapshot.current || !current.project) return Promise.resolve();
+        if (!latestSnapshot.current || !current.project || switchingProject.current) return Promise.resolve();
+        const cursor = committed.current;
         const liveSnapshot = requestLiveSnapshot();
         const waiting = saveInFlight.current || Promise.resolve();
         saveQueued.current = false;
         let flight;
         flight = Promise.resolve(liveSnapshot).then((snapshot) => {
+          if (cursor !== committed.current || switchingProject.current) return;
+          if (!snapshot && frameRef.current) throw new Error('画布快照读取超时，请重试');
           if (snapshot && typeof snapshot === 'object') {
             // iframe 返回的是纯实时快照，不带父层的版本元数据；保留父层
             // 当前版本，避免切换瞬间把版本信息抹掉并绕过并发冲突检查。
+            clearTimeout(saveTimer.current);
             const currentMeta = latestSnapshot.current && latestSnapshot.current.dshMeta;
             latestSnapshot.current = currentMeta && typeof currentMeta === 'object'
               ? { ...snapshot, dshMeta: currentMeta }
@@ -698,8 +1187,9 @@
         }).then(() => {
           const latest = latestSnapshot.current;
           const now = projectRef.current;
-          if (!latest || now.project !== current.project || now.cwd !== current.cwd) return undefined;
-          return queueStateSave(latest, current.cwd, current.project);
+          if (cursor !== committed.current || switchingProject.current || !latest || now.project !== current.project || now.cwd !== current.cwd) return undefined;
+          if (!latest.dshMeta?.revision) latestSnapshot.current = markCanvasChanged(latest, latest);
+          return queueStateSave(latestSnapshot.current, current.cwd, current.project);
         }).finally(() => {
           if (saveInFlight.current !== flight) return;
           saveInFlight.current = null;
@@ -711,11 +1201,24 @@
         saveInFlight.current = flight;
         return flight;
       };
+      const saveExplicitly = async (close) => {
+        if (switchingProject.current && projectRef.current.project) { setFeedback('画布正在恢复，请稍后再试'); return; }
+        const current = projectRef.current;
+        try {
+          await flushSave();
+          if (current !== projectRef.current) return;
+          if (close) { setExpanded(false); setMode(false); }
+          else setFeedback('✓ 已保存当前画布');
+        } catch (error) {
+          setSavePhase('error');
+          setFeedback('⚠ 未保存：' + String(error.message || error));
+        }
+      };
       // DSH 切换会话时可能卸载整个 overlay；退出/重启时也尽量把最后快照落盘。
       // 离开时同样走实时快照屏障，不能只写父页面上一次 onChange 的缓存，
       // 否则刚删除的元素可能在切换聊天时重新出现。
       React.useEffect(() => {
-        const persistOnLeave = () => { void flushSave(); };
+        const persistOnLeave = () => { void flushSave().catch(error => setFeedback('⚠ 未保存：' + error.message)); };
         const persistOnHidden = () => { if (document.visibilityState === 'hidden') persistOnLeave(); };
         window.addEventListener('pagehide', persistOnLeave);
         window.addEventListener('beforeunload', persistOnLeave);
@@ -753,64 +1256,25 @@
         } else return false;
         return Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b) && (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128;
       };
-      const dshThemeSnapshot = () => {
-        try {
-          let color = '';
-          let fg = '';
-          let surface = '';
-          let line = '';
-          let hover = '';
-          const candidates = [document.documentElement, document.body, document.querySelector('#root')].filter(Boolean);
-          for (const element of candidates) {
-            const style = getComputedStyle(element);
-            const read = (name) => String(style.getPropertyValue(name) || '').trim();
-            if (!color) { const value = read('--dsw-alias-bg-base'); if (value && /^(#[0-9a-f]{3,8}|rgb|hsl)/i.test(value)) color = value; }
-            if (!fg) { const value = read('--dsw-alias-label-primary'); if (value) fg = value; }
-            if (!surface) { const value = read('--dsw-alias-bg-layer-3'); if (value && /^(#[0-9a-f]{3,8}|rgb|hsl)/i.test(value)) surface = value; }
-            if (!line) { const value = read('--dsw-alias-border-l2'); if (value) line = value; }
-            if (!hover) { const value = read('--dsw-alias-interactive-bg-hover'); if (value && /^(#[0-9a-f]{3,8}|rgb|hsl)/i.test(value)) hover = value; }
-          }
-          if (!color) {
-            const bodyBg = String(getComputedStyle(document.body).backgroundColor || '').trim();
-            if (/^rgba?\(/i.test(bodyBg) && !/rgba?\(0,\s*0,\s*0,\s*0\)/.test(bodyBg)) color = bodyBg;
-          }
-          if (!color) return '';
-          const dark = document.documentElement.hasAttribute('data-ds-dark-theme')
-            || document.body.hasAttribute('data-ds-dark-theme')
-            || isDarkColorValue(color);
-          return `${dark}\u0000${color}\u0000${fg}\u0000${surface}\u0000${line}\u0000${hover}`;
-        } catch (error) { return ''; }
-      };
       const pushDshTheme = () => {
         if (!frameReady.current) return;
-        // 跟随系统模式：真实系统外观来自主机进程（Electron 会覆盖页面里的
-        // prefers-color-scheme）；主机结果未到时先用页面媒体查询兜底。
-        if (bgFollowSystemRef.current) {
-          const mediaDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-          const dark = realSystemDarkRef.current !== null ? realSystemDarkRef.current : mediaDark;
-          const snapshot = `sys\u0000${dark}`;
-          if (snapshot === lastPushedTheme.current) return;
-          lastPushedTheme.current = snapshot;
-          post({
-            type: 'set-theme-background',
-            color: dark ? '#15171c' : '#f7f8fa',
-            dark,
-            fg: dark ? '#f8fafc' : '#1f2937',
-            surface: dark ? '#1b2028' : '#ffffff',
-            line: dark ? 'rgba(255,255,255,.14)' : 'rgba(15,23,42,.14)',
-            hover: dark ? 'rgba(255,255,255,.1)' : 'rgba(15,23,42,.06)'
-          });
-          return;
-        }
-        const snapshot = dshThemeSnapshot();
-        if (!snapshot || snapshot === lastPushedTheme.current) return;
+        const dark = manualTheme.current ?? (bgFollowSystemRef.current
+          ? realSystemDarkRef.current ?? !!window.matchMedia?.('(prefers-color-scheme: dark)').matches
+          : document.documentElement.hasAttribute('data-ds-dark-theme') || document.body.hasAttribute('data-ds-dark-theme') ||
+            isDarkColorValue(getComputedStyle(document.body).getPropertyValue('--dsw-alias-bg-base').trim() || getComputedStyle(document.body).backgroundColor));
+        const snapshot = dark ? 'dark' : 'light';
+        if (snapshot === lastPushedTheme.current) return;
         lastPushedTheme.current = snapshot;
-        const [dark, color, fg, surface, line, hover] = snapshot.split('\u0000');
-        post({ type: 'set-theme-background', color, dark: dark === 'true', fg: fg || '', surface: surface || '', line: line || '', hover: hover || '' });
+        setVideoDim(dark);
+        post({type:'set-theme-background',dark,
+          color:dark?'#191a1e':'#f5f6f8',fg:dark?'#f2f3f6':'#222936',
+          surface:dark?'#26272c':'#ffffff',line:dark?'#3e4048':'#dde1e8',
+          hover:dark?'#ffffff0e':'#182d5310'});
       };
       React.useEffect(() => {
         const observer = new MutationObserver(pushDshTheme);
         observer.observe(document.body, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-ds-dark-theme'] });
         const timer = window.setInterval(pushDshTheme, 4000);
         return () => { observer.disconnect(); window.clearInterval(timer); };
       }, []);
@@ -856,7 +1320,7 @@
             clearTimeout(timer);
             resolve(value || null);
           });
-          post({ type: 'snapshot-request', requestId });
+          post({ type: 'snapshot-request', requestId, deltaFiles:true });
         });
       };
       const flushPending = () => {
@@ -866,14 +1330,13 @@
         if (switchingProject.current) return;
         if (!projectRef.current.project) {
           pendingRef.current = [];
-          setFeedback('请先新建或切换画布项目');
           return;
         }
         const queue = pendingRef.current.slice().sort((a, b) => String(a.name || basename(a.path || '')).localeCompare(String(b.name || basename(b.path || '')), 'zh-CN', { numeric: true, sensitivity: 'base' }));
         pendingRef.current = [];
         const total = queue.length;
         const columns = total > 1 ? Math.min(5, Math.ceil(Math.sqrt(total * 1.35))) : 1;
-        queue.forEach((item, index) => post({ type: 'add-image', explicit: true, url: item.url, path: item.path || '', name: item.name || basename(item.path || ''), mtime: item.mtime || 0, kind: item.kind || 'image', managed: item.managed, batchIndex: total > 1 ? index : undefined, batchTotal: total, batchColumns: columns, atX: item.atX, atY: item.atY, customData: item.customData && typeof item.customData === 'object' ? item.customData : undefined }));
+        queue.forEach((item, index) => post({ type: 'add-image', explicit: true, uniqueSource: item.uniqueSource === true, url: item.url, path: item.path || '', name: item.name || basename(item.path || ''), mtime: item.mtime || 0, size: item.size || 0, kind: item.kind || 'image', managed: item.managed, batchIndex: total > 1 ? index : undefined, batchTotal: total, batchColumns: columns, atX: item.atX, atY: item.atY, customData: item.customData && typeof item.customData === 'object' ? item.customData : undefined }));
       };
       const loadProject = (next, requireExisting) => {
         next = { ...next, sessionId: next.sessionId || projectRef.current.sessionId || activeChatSessionId };
@@ -908,22 +1371,17 @@
             const targetSnapshot = snap || { elements: [], appState: { viewBackgroundColor: canvasDefaultBackground() }, files: {} };
             latestSnapshot.current = targetSnapshot;
             postSceneLoad(targetSnapshot);
-            // 正常情况下由 iframe 的 loaded 信号尽快放行队列；若旧版/异常 iframe
-            // 没有回传 loaded，也不能让导入文件永久滞留，超时后安全补刷一次。
-            setTimeout(() => {
-              if (token !== projectSwitchToken.current) return;
-              switchingProject.current = false;
-              flushPending();
-            }, 5000);
             setFeedback(snap ? '✓ 已加载画布项目' : '新画布项目');
           });
         }).catch((err) => {
+          if (token !== projectSwitchToken.current) return;
+          if (switchingProject.current) { setSceneBusy(false); setStatus('error'); }
           setFeedback('⚠ 加载项目失败，当前画布未改变：' + String((err && err.message) || err));
         });
       };
       React.useEffect(() => {
         if (!projectInfo.sessionId) return undefined;
-        let stopped = false, timer; const controller = new AbortController();
+        let stopped = false, timer, executing; const controller = new AbortController();
         const json = async (suffix, body) => {
           const r = await fetch('/dsh-canvas/automation/' + suffix, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal });
           const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || '后台结果读取失败'); return d.value;
@@ -932,13 +1390,32 @@
           try {
             const current = projectRef.current;
             if (!current.sessionId || current.sessionId !== projectInfo.sessionId) return;
-            if (getMode() && frameReady.current && !switchingProject.current) post({ type: 'automation-context-request' });
+            if (getMode() && frameReady.current && !switchingProject.current) post({ type: 'automation-context-request', token: canvasLoadToken.current });
             const query = new URLSearchParams({ sessionId: current.sessionId, summary: 'true' });
             const responses = await Promise.all([fetch('/dsh-canvas/automation/events?' + query, { cache: 'no-store', signal: controller.signal }),
               fetch('/dsh-canvas/automation/jobs?' + query, { cache: 'no-store', signal: controller.signal })]);
             const [events, jobs] = await Promise.all(responses.map(r => r.json()));
             if (stopped || projectRef.current.sessionId !== current.sessionId) return;
             if (jobs.ok) setAutomationActive((jobs.value || []).filter(j => ['queued','running','cancelling'].includes(j.status)).length);
+            if (!events.ok || executing) return;
+            // Settings belong to the chat, never to a project. Consume the
+            // proposal separately so it cannot trigger loadProject or a patch.
+            const incoming = events.value.find(e => e.kind === 'model-setup' && e.sessionId === current.sessionId);
+            events.value = events.value.filter(e => e.kind !== 'model-setup');
+            if (incoming && incoming.deadline > Date.now()) {
+              if (handledSetup.current !== incoming.id) {
+                handledSetup.current = incoming.id;
+                setIncomingSetup(incoming);
+                if (!getMode()) setMode(true);
+              }
+              void json('ack', {id:incoming.id, sessionId:current.sessionId}).catch(()=>{});
+            }
+            const control = events.value.find(e=>e.kind==='control' && e.project===current.project && e.sessionId===current.sessionId);
+            if (control && !automationCommandsRef.current.size && !events.value.some(e=>e.kind!=='control')) {
+              executing=receiveCanvasControl(control,json,()=>liveControl.current,controller.signal,setControlProgress,setFeedback)
+                .catch(()=>{}).finally(()=>{executing=null;});
+              return;
+            }
             const commands = (events.value || []).filter(e => e.kind === 'patch');
             for (const command of commands) {
               if (automationCommandsRef.current.has(command.id)) continue;
@@ -952,7 +1429,7 @@
               post({ type: 'automation-patch', commandId: command.id, patches: command.patches, deadline: command.deadline, sceneStamp: command.sceneStamp, token: canvasLoadToken.current });
             }
             if (automationCommandsRef.current.size) return;
-            const displays = (events.value || []).filter(e => e.kind !== 'patch');
+            const displays = (events.value || []).filter(e => e.kind !== 'patch' && e.kind !== 'control' && (!e.videoFrame || e.project === current.project));
             if (displays.length) {
               const event = displays[displays.length - 1]; setMode(true);
               await loadProject({ cwd: event.cwd || current.cwd, sessionId: current.sessionId, project: event.project }, true);
@@ -977,12 +1454,46 @@
           }
         };
       }, [projectInfo.sessionId]);
+      const startProject = () => {
+        if (!projectRef.current.cwd) { setFeedback('⚠ 请先在聊天中选择工作区'); return; }
+        setProjectDialog({ mode: 'new', value: '' });
+      };
+      const createProject = async () => {
+        const title = projectDialog.value.trim();
+        if (!title || projectDialog.busy) return;
+        const current = projectRef.current;
+        setProjectDialog({ ...projectDialog, busy: true, error: '' });
+        try {
+          const response = await fetch('/dsh-canvas/create-project', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: current.cwd, name: title })
+          });
+          const result = await response.json();
+          if (current !== projectRef.current) return;
+          if (!response.ok || !result.ok) throw new Error(result.error || '新建项目失败');
+          setProjectDialog(null);
+          await loadProject({ ...current, project: result.project }, true);
+        } catch (err) {
+          setProjectDialog(prev => prev?.mode === 'new' ? { ...prev, busy: false, error: String(err.message || err) } : prev);
+        }
+      };
+      React.useEffect(() => {
+        if (!on || projectInfo.project || !projectInfo.cwd || sceneBusy) return;
+        let active = true;
+        setProjectList({ loading: true, items: [], error: '' });
+        listProjects(projectInfo.cwd).then(result => {
+          if (active) setProjectList({ loading: false, items: result.projects || [], error: result.error || '' });
+        }).catch(() => { if (active) setProjectList({ loading: false, items: [], error: '' }); });
+        return () => { active = false; };
+      }, [on, projectInfo.cwd, projectInfo.project, sceneBusy]);
       const openProjectList = () => {
+        setProjectSearch('');
         if (!projectInfo.cwd) { setFeedback('⚠ 当前聊天没有工作目录'); return; }
         setMoreMenuOpen(false);
         setProjectDialog({ mode: 'list' });
         setProjectList({ loading: true, items: [], error: '' });
-        listProjects(projectInfo.cwd).then((result) => {
+        const cwd = projectInfo.cwd;
+        listProjects(cwd).then((result) => {
+          if (projectRef.current.cwd !== cwd) return;
           setProjectList({ loading: false, items: Array.isArray(result.projects) ? result.projects : [], error: result.error || '' });
         }).catch((err) => setProjectList({ loading: false, items: [], error: String((err && err.message) || err) }));
       };
@@ -991,8 +1502,8 @@
         setProjectDialog({ mode: 'browse', path, loading: true, entries: [], error: '' });
         fetch('/dsh-canvas/list-directories?path=' + encodeURIComponent(path)).then((r) => r.json()).then((result) => {
           const entries = ((result && result.entries) || []).filter((item) => item.type === 'directory' && !String(item.name || '').startsWith('.'));
-          setProjectDialog({ mode: 'browse', path, loading: false, entries, error: result.error || '' });
-        }).catch((err) => setProjectDialog({ mode: 'browse', path, loading: false, entries: [], error: String((err && err.message) || err) }));
+          setProjectDialog(prev => prev?.mode === 'browse' && prev.path === path ? { ...prev, loading: false, entries, error: result.error || '' } : prev);
+        }).catch(err => setProjectDialog(prev => prev?.mode === 'browse' && prev.path === path ? { ...prev, loading: false, entries: [], error: String(err.message || err) } : prev));
       };
       const openProjectFolder = () => {
         const current = projectRef.current;
@@ -1007,30 +1518,71 @@
       };
       const openImageSettings = () => {
         setMoreMenuOpen(false);
+        setModelDialog('image');
+        if (imageSettings) return;
+        const request = ++imageSettingsRequest.current;
         setImageSettings({ loading: true, error: '' });
         fetch('/dsh-canvas/toolchain-status').then((r) => r.json()).then((d) => { if (d && d.ok) setToolchain(d.status); }).catch(() => {});
         fetch('/dsh-canvas/image-settings')
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '读取图像引擎设置失败');
-            setImageSettings({ ...result.data, apiKey: '', loading: false, error: '', notice: '', test: null });
+            setImageSettings(prev => request === imageSettingsRequest.current && prev?.loading ? { ...result.data, apiKey: '', loading: false, error: '', notice: '', test: null } : prev);
           })
-          .catch((err) => setImageSettings({ loading: false, error: String((err && err.message) || err) }));
+          .catch((err) => setImageSettings(prev => request === imageSettingsRequest.current && prev?.loading ? { loading: false, error: String((err && err.message) || err) } : prev));
+      };
+      React.useEffect(() => {
+        if (!incomingSetup) return;
+        if (incomingSetup.sessionId !== projectInfo.sessionId || incomingSetup.deadline <= Date.now()) {
+          setIncomingSetup(null); return;
+        }
+        if (!on || modelDialog || projectDialog || editorVisible) return;
+        const setup = incomingSetup.setup;
+        setIncomingSetup(null);
+        setModelSetup(setup);
+        if (setup.category === 'image') openImageSettings();
+        else setModelDialog(setup.category);
+      }, [incomingSetup, projectInfo.sessionId, on, modelDialog, projectDialog, editorVisible]);
+      React.useEffect(() => {
+        if (modelDialog !== 'image' || modelSetup?.category !== 'image' || !imageSettings || imageSettings.loading) return;
+        const {baseUrl, model, apiKey} = modelSetup;
+        setImageSettings(prev => {
+          if (!prev) return prev;
+          const keep = apiKey && !baseUrl && (prev.requireKey || prev.engine === 'api' && prev.health?.api?.configured);
+          const address = baseUrl || (keep && prev.apiBaseUrl) || '';
+          return {
+            ...prev, engine:'api', apiBaseUrl:address, apiModel:model || (keep && prev.apiModel) || '',
+            apiKey:apiKey || '', requireKey:true, test:null, error:'',
+            notice:!address ? '请补充服务地址和模型名称，确认后保存。' :
+              '已预填图像 API。请核对服务地址和模型，' + (apiKey ? '' : '填写密钥后') + '保存设置。'
+          };
+        });
+        setModelSetup(null);
+      }, [modelDialog, modelSetup, imageSettings?.loading]);
+      const imageSetupIncomplete = imageSettings?.engine === 'api' && imageSettings.requireKey &&
+        (!imageSettings.apiKey?.trim() || !imageSettings.apiModel?.trim() || !imageSettings.apiBaseUrl?.trim());
+      const askModelAgent = category => {
+        if (!dshConfigurationHelper?.(modelSetupPrompt(category), true)) return false;
+        closeModelSettings();
+        setChatMode('compose');
+        setFeedback('请在聊天框补充公开的服务信息并发送，密钥留在本机设置中填写。');
+        focusCanvasComposer();
+        return true;
       };
       const saveImageSettings = () => {
-        if (!imageSettings || imageSettings.loading || imageSettingsBusy) return;
+        if (!imageSettings || imageSettings.loading || imageSettingsBusy || imageSetupIncomplete) return;
         setImageSettingsBusy(true);
         fetch('/dsh-canvas/image-settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ engine: imageSettings.engine, apiBaseUrl: imageSettings.apiBaseUrl, apiModel: imageSettings.apiModel, apiKey: imageSettings.apiKey || '' })
+          body: JSON.stringify({ engine: imageSettings.engine, ...(imageSettings.engine === 'api' ? {
+            apiBaseUrl: imageSettings.apiBaseUrl, apiModel: imageSettings.apiModel, apiKey: imageSettings.apiKey || ''
+          } : {}) })
         })
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '保存图像引擎设置失败');
-            setImageSettings({ ...result.data, apiKey: '', loading: false, error: '', notice: '', test: null });
-            setFeedback('✓ 图像引擎设置已保存');
-            setTimeout(() => setImageSettings(null), 500);
+            setImageSettings({ ...result.data, apiKey:'', loading:false, error:'', notice:'图像引擎设置已保存。', test:null });
           })
           .catch((err) => setImageSettings((prev) => prev ? { ...prev, error: String((err && err.message) || err) } : prev))
           .finally(() => setImageSettingsBusy(false));
@@ -1040,7 +1592,7 @@
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '刷新状态失败');
-            setImageSettings((prev) => ({ ...result.data, apiKey: '', loading: false, error: '', notice: notice || (prev && prev.notice) || '', test: prev && prev.test || null }));
+            setImageSettings(prev => prev && { ...prev, health:result.data.health, error:'', notice:notice || prev.notice });
           })
           .catch((err) => setImageSettings((prev) => prev ? { ...prev, error: String((err && err.message) || err) } : prev));
       };
@@ -1058,6 +1610,7 @@
           .finally(() => setImageSettingsBusy(false));
       };
       const startCodexLogin = () => {
+        const request = imageSettingsRequest.current;
         setImageSettingsBusy(true);
         setImageSettings((prev) => prev ? { ...prev, error: '', notice: '正在打开 ChatGPT 登录页…' } : prev);
         fetch('/plugins/dsh-openai-codex/auth/login', { method: 'POST', credentials: 'same-origin', headers: { accept: 'application/json' } })
@@ -1079,11 +1632,12 @@
             setImageSettings((prev) => prev ? { ...prev, notice: '请在新窗口完成 ChatGPT 授权；本页会自动刷新登录状态。', error: '' } : prev);
             let attempts = 0;
             const timer = window.setInterval(() => {
+              if (request !== imageSettingsRequest.current) { window.clearInterval(timer); return; }
               attempts += 1;
               fetch('/dsh-canvas/image-settings').then((r) => r.json()).then((data) => {
                 if (data && data.health && data.health.dshCodex && data.health.dshCodex.authenticated) {
                   window.clearInterval(timer);
-                  setImageSettings({ ...data, apiKey: '', loading: false, error: '', notice: '✓ ChatGPT 登录完成，dsh-codex 图像能力已就绪。', test: null });
+                  setImageSettings(prev => request === imageSettingsRequest.current && prev ? { ...prev, health:data.health, error:'', notice:'✓ ChatGPT 登录完成，dsh-codex 图像能力已就绪。' } : prev);
                 } else if (attempts >= 120) {
                   window.clearInterval(timer);
                   setImageSettings((prev) => prev ? { ...prev, notice: '等待登录超时；完成授权后可点击“刷新状态”。' } : prev);
@@ -1095,7 +1649,7 @@
           .finally(() => setImageSettingsBusy(false));
       };
       const testApiSettings = () => {
-        if (imageSettingsBusy || !imageSettings) return;
+        if (imageSettingsBusy || !imageSettings || imageSetupIncomplete) return;
         setImageSettingsBusy(true);
         setImageSettings((prev) => prev ? { ...prev, error: '', notice: '正在保存凭据并检测连接…', test: null } : prev);
         fetch('/dsh-canvas/image-setup', {
@@ -1109,15 +1663,13 @@
             const message = test.endpointSupported === false
               ? '✓ 地址可达且凭据未被拒绝；该网关未提供 models 检测端点，首次编辑时会继续校验模型。'
               : '✓ API 连接正常，密钥分组已提供 ' + test.model + '（HTTP ' + test.status + '，' + test.latencyMs + 'ms）';
-            setImageSettings((prev) => prev ? { ...prev, health: result.data.health || prev.health, apiKey: '', notice: message, error: '', test } : prev);
+            setImageSettings((prev) => prev ? { ...prev, health: result.data.health || prev.health, apiKey: '', requireKey:false, notice: message, error: '', test } : prev);
           })
           .catch((err) => setImageSettings((prev) => prev ? { ...prev, error: String((err && err.message) || err), notice: '', test: null } : prev))
           .finally(() => setImageSettingsBusy(false));
       };
-      const askDshToConfigure = (engine) => {
-        const prompt = engine === 'api'
-          ? '请帮我配置画布插件的图像 API。先向我确认 API 地址、模型名称和 API Key；不要在聊天中回显完整密钥。配置目标是“更多 → 图像引擎设置 → API”，完成后运行连接检测并说明结果。'
-          : '请帮我检查并配置画布插件的 dsh-codex 图像引擎。请检查 dsh-codex 是否安装、ChatGPT OAuth 是否登录；未安装则指导或执行 `dsh plugin --profile web add dsh-codex`，需要重启时明确提醒，最后检查图像引擎健康状态。不要改动我现有的 DSH 模型配置。';
+      const askDshToConfigure = () => {
+        const prompt = '请帮我检查并配置画布插件的 dsh-codex 图像引擎。请检查 dsh-codex 是否安装、ChatGPT OAuth 是否登录；未安装则指导或执行 `dsh plugin --profile web add dsh-codex`，需要重启时明确提醒，最后检查图像引擎健康状态。不要改动我现有的 DSH 模型配置。';
         try {
           if (!dshConfigurationHelper || dshConfigurationHelper(prompt) === false) throw new Error('当前聊天输入服务不可用');
           setImageSettings((prev) => prev ? { ...prev, notice: '✓ 配置请求已填入左侧聊天输入框，请检查后发送。', error: '' } : prev);
@@ -1136,7 +1688,7 @@
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '导入失败');
             const data = result.data;
             loadProject({ cwd: projectInfo.cwd, project: data.project }, false);
-            setFeedback('✓ 项目已打开；请在聊天图片输出中点击“加入画布”添加图片');
+
           })
           .catch((err) => setFeedback('⚠ 导入项目失败：' + String((err && err.message) || err)));
       };
@@ -1144,7 +1696,8 @@
         const clean = String(name || '').replace(/[\\/:*?"<>|]/g, '-').trim();
         if (!item || !item.path || !clean) return;
         setFeedback('正在重命名项目…');
-        fetch('/dsh-canvas/rename-project', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: projectInfo.cwd, project: item.path, name: clean }) })
+        const beforeRename = projectRef.current.project === item.path ? flushSave() : Promise.resolve();
+        beforeRename.then(() => fetch('/dsh-canvas/rename-project', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: projectInfo.cwd, project: item.path, name: clean }) }))
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '重命名失败');
@@ -1153,6 +1706,11 @@
               projectRef.current = next;
               setProjectInfo(next);
               rememberProject(next.cwd, next.project, next.sessionId);
+              clearTimeout(saveTimer.current);
+              latestSnapshot.current = null;
+              switchingProject.current = true;
+              setSceneBusy(true);
+              void loadProject(next, true);
             }
             setFeedback('✓ 项目已重命名为“' + result.data.name + '”');
             openProjectList();
@@ -1164,14 +1722,13 @@
         const isCurrent = projectRef.current.project === item.path;
         const message = '删除项目“' + item.name + '”？\n\n项目文件夹不会永久删除，而会移动到同级的“已删除画布项目”文件夹。' + (isCurrent ? '\n当前画布会关闭并取消项目绑定。' : '');
         if (!window.confirm(message)) return;
-        clearTimeout(saveTimer.current);
         const preserve = isCurrent && latestSnapshot.current ? flushSave() : Promise.resolve();
         setFeedback('正在移动项目到回收目录…');
         Promise.resolve(preserve).then(() => fetch('/dsh-canvas/delete-project', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: projectInfo.cwd, project: item.path }) }))
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '删除失败');
-            if (isCurrent) {
+            if (isCurrent && projectRef.current.project === item.path) {
               const next = { cwd: projectInfo.cwd, sessionId: projectInfo.sessionId, project: '' };
               projectRef.current = next;
               setProjectInfo(next);
@@ -1192,15 +1749,19 @@
         if (!element || !file || !file.dataURL || materializingImages.current.has(element.id)) return;
         materializingImages.current.add(element.id);
         const current = projectRef.current;
+        const scene = canvasLoadToken.current;
         const name = element.customData && element.customData.dshFileName || ('画布图片-' + String(element.id).slice(-6) + '.png');
         fetch('/dsh-canvas/materialize-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...current, name, dataURL: file.dataURL }) })
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '项目图片写入失败');
+            if (scene !== canvasLoadToken.current || current.project !== projectRef.current.project) return;
             const image = result.data.image;
+            // The watcher can see the new file before the iframe binds its path.
+            queuedDiskPaths.current.add(image.path);
+            autoAddBaseline.current?.add(image.path);
             if (knownDiskPaths.current) knownDiskPaths.current.add(image.path);
             post({ type: 'bind-managed', elementId: element.id, path: image.path, name: image.name, mtime: image.mtime, kind: image.kind, newFileId: duplicate ? ('f_copy_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7)) : '' });
-            setFeedback('✓ 已同步到项目图片目录：' + image.name);
           })
           .catch((err) => setFeedback('⚠ 项目图片同步失败：' + String((err && err.message) || err)))
           .finally(() => materializingImages.current.delete(element.id));
@@ -1294,6 +1855,7 @@
       };
       const exportTextRebuild = (blocks, openPhotoshop, selectedRegions, format) => {
         const current = projectRef.current;
+        const requestScene = canvasLoadToken.current;
         const active = textRebuild;
         if (!active || active.busy) return;
         const regions = Array.isArray(selectedRegions) ? selectedRegions : (Array.isArray(active.selections) ? active.selections : []);
@@ -1312,6 +1874,7 @@
         })
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
+            if (requestScene !== canvasLoadToken.current) return;
             if (!result.ok || !result.data || !result.data.ok || !result.data.image) throw new Error(result.data && result.data.error || (format === 'psd' ? 'PSD 生成失败' : 'AI/SVG 生成失败'));
             const image = result.data.image;
             queuedDiskPaths.current.add(image.path);
@@ -1328,6 +1891,7 @@
             setFeedback('✓ ' + suffix + cleanup + '，文件已加入画布：' + image.name + (result.data.warning ? '；' + result.data.warning : ''));
           })
           .catch((err) => {
+            if (requestScene !== canvasLoadToken.current) return;
             const raw = String((err && err.message) || err);
             // 长任务（image2 清洁底 + Adobe 脚本）常超 2 分钟，客户端连接可能被中途
             // 切断（Failed to fetch）：服务端仍会完成并把成品落盘，文件扫描会自动
@@ -1350,6 +1914,7 @@
           return;
         }
         const current = projectRef.current;
+        const requestScene = canvasLoadToken.current;
         setTextRebuild((prev) => prev && prev.elementId === active.elementId
           ? { ...prev, loading: true, hasDetected: false, error: '', recognitionWarning: '', blocks: [], erasePrompt: '' }
           : prev);
@@ -1362,6 +1927,7 @@
         })
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
+            if (requestScene !== canvasLoadToken.current) return;
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || 'OCR 识别失败');
             setTextRebuild((prev) => prev && prev.elementId === active.elementId
               ? { ...prev, loading: false, hasDetected: true, recognitionWarning: result.data.warning || '', tileCount: result.data.tileCount || 0, supplementedCount: result.data.supplementedCount || 0, blocks: Array.isArray(result.data.blocks) ? result.data.blocks : [], erasePrompt: result.data.erasePrompt || '', engine: result.data.engine || 'tesseract', width: Number(result.data.width || prev.width || 0), height: Number(result.data.height || prev.height || 0) }
@@ -1369,7 +1935,7 @@
             const engineLabel = result.data.engine === 'current-chat-model' ? ('当前聊天模型 ' + (result.data.model || '')) : '本地 OCR 兜底';
             setFeedback('✓ ' + engineLabel + ' 已理解选区内 ' + Number((result.data.blocks || []).length) + ' 个文字对象，请确认后执行' + (result.data.warning ? '；' + result.data.warning : ''));
           })
-          .catch((err) => setTextRebuild((prev) => prev && prev.elementId === active.elementId
+          .catch((err) => requestScene === canvasLoadToken.current && setTextRebuild((prev) => prev && prev.elementId === active.elementId
             ? { ...prev, loading: false, error: '⚠ OCR 失败：' + String((err && err.message) || err) }
             : prev));
       };
@@ -1381,6 +1947,39 @@
         const frame = frameRef.current;
         if (!frame || event.source !== frame.contentWindow) return;
         const d = event.data || {};
+        const requestScene = canvasLoadToken.current;
+        if (d.type === 'image-editor-visible') { setEditorVisible(!!d.visible); return; }
+        if (d.type === 'automation-output-result') { liveBatch.current?.result(d); return; }
+        if (d.type === 'open-adobe-original') {
+          const current = projectRef.current;
+          if (d.token !== requestScene || !current.project || switchingProject.current ||
+              !['photoshop','illustrator'].includes(d.app) || !d.jobId) return;
+          setFeedback('正在打开 Adobe 源稿…');
+          adobeBridgeJson('/dsh-canvas/open-in-' + d.app, {
+            project: current.project, cwd: current.cwd, originJobId: d.jobId
+          }).then(({ok, data}) => {
+            if (requestScene !== canvasLoadToken.current) return;
+            if (!ok || !data.ok) throw new Error(data.error || '未找到源稿');
+            setFeedback('已打开源稿，修改后可重新取' + (d.app === 'photoshop' ? '图层' : '对象'));
+          }).catch(error => {
+            if (requestScene === canvasLoadToken.current) setFeedback('⚠ ' + error.message);
+          });
+          return;
+        }
+        if (d.type === 'open-batch' && d.token === requestScene && Array.isArray(d.ids)) {
+          syncSelection(d.ids);
+          setLayeredImage(v => v ? { ...v, hidden: true } : null);
+          closeMaterials(); setInitialOperation('flat_psd'); setAutomationOpen(true);
+          return;
+        }
+        if (d.type === 'image-selection') {
+          if (d.token === requestScene && Array.isArray(d.ids)) {
+            imageStrip.current?.select(d.ids);
+            syncSelection(d.ids);
+            post({ type: 'automation-context-request', token: requestScene });
+          }
+          return;
+        }
         // 画布尚未就绪时创建占位被延后:移出待办,下一轮轮询(2s 后)自动重建,
         // 生成中的占位不会因为撞上画布冷启动窗口而丢失。
         if (d.type === 'chat-gen-placeholder-deferred' && d.id) {
@@ -1396,15 +1995,20 @@
             const current = projectRef.current;
             if (current.project) {
               switchingProject.current = true;
+              const ticket = projectSwitchToken.current;
+              setSceneBusy(true);
               loadState(current.cwd, current.project).then((snap) => {
+                if (ticket !== projectSwitchToken.current || current !== projectRef.current) return;
                 if (snap) {
                   latestSnapshot.current = snap;
                   postSceneLoad(snap);
                 } else {
-                  switchingProject.current = false;
-                  setFeedback('⚠ 已选择的项目没有 canvas.json');
+                  throw new Error('未找到 canvas.json，请重新选择项目');
                 }
-                setTimeout(() => { switchingProject.current = false; }, 5000);
+              }).catch(error => {
+                if (ticket !== projectSwitchToken.current) return;
+                setSceneBusy(false); setStatus('error');
+                setFeedback('⚠ ' + error.message);
               });
             } else {
               latestSnapshot.current = { elements: [], appState: { viewBackgroundColor: canvasDefaultBackground(), openMenu: null }, files: {} };
@@ -1414,9 +2018,10 @@
           flushPending();
         } else if (d.type === 'automation-context') {
           const current = projectRef.current;
-          if (!current.project || !current.sessionId || switchingProject.current) return;
+          if (d.token !== requestScene || !current.project || !current.sessionId || switchingProject.current) return;
+          selectionSeq.current = Math.max(Date.now(), selectionSeq.current + 1);
           fetch('/dsh-canvas/automation/context', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...current,
-            selectedIds: d.selectedIds || [], elements: d.elements || [], sceneStamp: d.sceneStamp, revision: Number(latestSnapshot.current?.dshMeta?.revision || 0) }) }).catch(() => {});
+            selectionSeq: selectionSeq.current, selectedIds: d.selectedIds || [], elements: d.elements || [], sceneStamp: d.sceneStamp, revision: Number(latestSnapshot.current?.dshMeta?.revision || 0) }) }).catch(() => {});
         } else if (d.type === 'automation-patch-result') {
           const record = automationCommandsRef.current.get(d.commandId); if (!record) return;
           clearTimeout(record.timer); automationCommandsRef.current.delete(d.commandId);
@@ -1424,8 +2029,7 @@
           if (d.error || projectRef.current.project !== record.project || !Array.isArray(d.snapshot?.elements)) { void finish(d.error || '项目已切换或快照无效，未保存调整'); return; }
           const snapshot = markCanvasChanged(d.snapshot, latestSnapshot.current || {}); latestSnapshot.current = snapshot;
           clearTimeout(saveTimer.current);
-          queueStateSave(snapshot, projectRef.current.cwd, record.project).then(async response => {
-            const value = response && await response.json();
+          queueStateSave(snapshot, projectRef.current.cwd, record.project).then(async value => {
             if (!value || !value.ok || value.stale) throw new Error('另一个窗口已修改画布，请重新读取对象');
             setFeedback('✓ 已调整指定画布对象'); await finish();
           }).catch(error => { setFeedback('⚠ ' + String(error.message || error)); void finish(String(error.message || error)); });
@@ -1440,10 +2044,12 @@
             if (typeof snapshot === 'string') {
               try { snapshot = JSON.parse(snapshot); } catch (err) { snapshot = null; }
             }
-            resolve(snapshot);
+            resolve(d.token && d.token !== canvasLoadToken.current ? null : mergeCanvasFiles(snapshot, latestSnapshot.current));
           }
         } else if (d.type === 'loaded') {
+          if (d.token !== canvasLoadToken.current) return;
           switchingProject.current = false;
+          setSceneBusy(false);
           // 水合会用 canvas.json 保存的旧背景色覆盖此前的主题推送；
           // 清空快照让定时器在下一拍重新推送 DSH 主题。
           lastPushedTheme.current = '';
@@ -1452,14 +2058,22 @@
             // loaded 只是“已恢复”的确认，不是一次用户编辑；保留从
             // canvas.json 读出的版本标记，避免把旧加载快照重新盖回项目。
             const loadedMeta = latestSnapshot.current && latestSnapshot.current.dshMeta;
+            const restoredScene = mergeCanvasFiles(d.snapshot, latestSnapshot.current);
             latestSnapshot.current = loadedMeta && typeof loadedMeta === 'object'
-              ? { ...d.snapshot, dshMeta: loadedMeta }
-              : d.snapshot;
+              ? { ...restoredScene, dshMeta: loadedMeta }
+              : restoredScene;
           }
-          setFeedback(projectRef.current.project ? '✓ 画布内容已恢复' : '请选择、新建或导入画布项目');
+          imageStrip.current?.update(latestSnapshot.current);
+          videoBridge.current?.(latestSnapshot.current);
+          const restored = latestSnapshot.current;
+          syncSelection((restored?.elements || []).filter(e => e.type === 'image' && !e.isDeleted && restored.appState?.selectedElementIds?.[e.id]).map(e => e.id));
+          post({ type: 'automation-context-request', token: requestScene });
+          if (projectRef.current.project) setFeedback('');
           flushPending();
         } else if (d.type === 'diagnostic') {
-          setFeedback(d.error || ('恢复检查：元素 ' + d.elements + '/' + d.expected + '，文件 ' + d.files + '，DOM ' + d.dom + '，canvas ' + d.canvas + '，按钮 ' + d.buttons));
+          if (d.token !== canvasLoadToken.current) return;
+          if (d.elements !== d.expected) { setSceneBusy(false); setStatus('error'); }
+          setFeedback('⚠ ' + (d.error || '画布仅恢复 ' + d.elements + '/' + d.expected + ' 个元素，请重新打开项目'));
         } else if (d.type === 'added') {
           setFeedback('✓ 已加入画布' + (d.name ? '：' + d.name : ''));
         } else if (d.type === 'rename-image') {
@@ -1469,6 +2083,7 @@
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
               if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '重命名失败');
+              if (projectRef.current !== current) return;
               const resultPath = result.data.sourcePath || result.data.path || d.sourcePath || '';
               // 先修补父页面缓存，再通知 iframe 更新 Excalidraw。这样
               // saveNow() 即使早于 iframe 的 changed 事件执行，也不会把旧源
@@ -1486,6 +2101,7 @@
               pendingRenames.current.set(d.id, { oldPath: d.sourcePath || '', requestedName: d.newName || '', expiresAt: Date.now() + 5000 });
               setFeedback('✓ 图片已重命名：' + result.data.name);
               post({ type: 'rename-result', id: d.id, name: result.data.name, sourcePath: resultPath });
+              latestSnapshot.current = markCanvasChanged(latestSnapshot.current, latestSnapshot.current);
               saveNow();
             })
             .catch((err) => { pendingRenames.current.delete(d.id); setFeedback('⚠ 图片重命名失败：' + String((err && err.message) || err)); });
@@ -1503,12 +2119,19 @@
         } else if (d.type === 'deleted-selection') {
           // 删除操作会先于 Excalidraw 的常规 onChange 通知到达；优先使用
           // 删除事件携带的即时快照，并立刻刷新到项目文件，避免切聊天时复活。
+          if (d.token !== requestScene || switchingProject.current) return;
           let deletedSnapshot = d.snapshot || null;
           if (typeof deletedSnapshot === 'string') {
             try { deletedSnapshot = JSON.parse(deletedSnapshot); } catch (err) { deletedSnapshot = null; }
           }
-          if (deletedSnapshot && typeof deletedSnapshot === 'object') latestSnapshot.current = markCanvasChanged(deletedSnapshot, latestSnapshot.current || {});
-          void flushSave();
+          if (deletedSnapshot && Array.isArray(deletedSnapshot.elements)) {
+            latestSnapshot.current = markCanvasChanged(deletedSnapshot, latestSnapshot.current || {});
+            imageStrip.current?.update(latestSnapshot.current);
+            videoBridge.current?.(latestSnapshot.current);
+            syncSelection([]);
+            post({ type: 'automation-context-request', token: requestScene });
+          }
+          void flushSave().catch(error => setFeedback('⚠ 未保存：' + error.message));
           setFeedback('✓ 已删除 ' + Number(d.count || 0) + ' 张图片，可用撤销恢复');
         } else if (d.type === 'request-photoshop-edit') {
           const current = projectRef.current;
@@ -1520,6 +2143,7 @@
           })
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
+              if (requestScene !== canvasLoadToken.current) return;
               if (!result.ok || !result.data || !result.data.ok || !result.data.image) throw new Error(result.data && result.data.error || 'Photoshop 打开失败');
               const image = result.data.image;
               queuedDiskPaths.current.add(image.path);
@@ -1528,7 +2152,7 @@
               photoshopWatch.current = result.data.photoshopWatch || null;
               setFeedback('✓ 已在 Photoshop 打开' + (image.kind === 'psd' ? ' PSD 母版' : '链接图片') + '；保存后切回画布即自动检查更新');
             })
-            .catch((err) => setFeedback('⚠ Photoshop 打开失败：' + String((err && err.message) || err)));
+            .catch((err) => requestScene === canvasLoadToken.current && setFeedback('⚠ Photoshop 打开失败：' + String((err && err.message) || err)));
         } else if (d.type === 'request-illustrator-edit') {
           const current = projectRef.current;
           setFeedback('正在 Illustrator 中打开源文件…');
@@ -1539,10 +2163,11 @@
           })
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
+              if (requestScene !== canvasLoadToken.current) return;
               if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || 'Illustrator 打开失败');
-              setFeedback('✓ 已在 Illustrator 中打开 ' + String(result.data.kind || d.sourceKind || '源文件') + '；保存后画布约 8 秒内更新');
+              setFeedback('✓ 已在 Illustrator 打开' + (d.name ? '「' + d.name + '」' : '源文件') + '，保存后画布约 8 秒内更新');
             })
-            .catch((err) => setFeedback('⚠ Illustrator 打开失败：' + String((err && err.message) || err)));
+            .catch((err) => requestScene === canvasLoadToken.current && setFeedback('⚠ Illustrator 打开失败：' + String((err && err.message) || err)));
         } else if (d.type === 'request-bridge-return') {
           // 画布「→Ps / →Ai」：写入项目 ADOBE桥接/发件箱，由 PS/AI 的 DSH画布桥接 面板置入（adobe-bridge/PROTOCOL.md §4）。
           void requestAdobeBridgeReturn(projectRef.current, d, setFeedback);
@@ -1552,7 +2177,7 @@
         } else if (d.type === 'material-drag-end') {
           setTimeout(() => { canvasMaterialDrag.current = []; setMaterialDropActive(false); }, 1200);
         } else if (d.type === 'save-to-materials') {
-          saveMaterialItems(d.items || [], d.source === 'context-menu' ? '右键所选图片已加入当前素材库' : '画布所选图片已加入当前素材库')
+          latestMaterialSave.current(d.items || [], d.source === 'context-menu' ? '右键所选图片已加入当前素材库' : '画布所选图片已加入当前素材库')
             .catch((err) => setFeedback('⚠ 加入当前素材库失败：' + String(err.message || err)));
         } else if (d.type === 'request-layered-image') {
           if (!projectRef.current.project && !projectRef.current.cwd) { setFeedback('请先打开画布项目'); return; }
@@ -1562,7 +2187,7 @@
         } else if (d.type === 'request-text-rebuild') {
           const base = { elementId: d.elementId, name: d.name || '当前图片', dataURL: d.imageData || '', loading: false, busy: false, hasDetected: false, blocks: [], erasePrompt: '', selection: null, selections: [], width: 0, height: 0, error: '' };
           setTextRebuild(base);
-          setFeedback('请先框选需要移除并重建的文字区域，再点击“识别选区”');
+          setFeedback('');
         } else if (d.type === 'request-text-rebuild-export') {
           const current = projectRef.current;
           const active = textRebuild;
@@ -1575,6 +2200,7 @@
           })
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
+              if (requestScene !== canvasLoadToken.current) return;
               if (!result.ok || !result.data || !result.data.ok || !result.data.image) throw new Error(result.data && result.data.error || 'PSD 生成失败');
               const image = result.data.image;
               queuedDiskPaths.current.add(image.path);
@@ -1587,6 +2213,7 @@
               setFeedback('✓ ' + suffix + cleanup + '，文件已加入画布：' + image.name + (result.data.warning ? '；' + result.data.warning : ''));
             })
             .catch((err) => {
+              if (requestScene !== canvasLoadToken.current) return;
               const raw = String((err && err.message) || err);
               // 同上：连接中断 ≠ 生成失败，服务端会完成并自动上画布。
               const interrupted = /Failed to fetch|LoadFailed|networkerror|aborted/i.test(raw);
@@ -1599,23 +2226,24 @@
             });
         } else if (d.type === 'request-remove-background') {
           const current = projectRef.current;
+          const origin = canvasLoadToken.current;
           if (removeProgressTimer.current) {
-            setFeedback('已有去背景任务正在进行，请稍候…');
+            const message = '已有去背景任务正在进行，请稍候…';
+            post({ type: 'image-remove-bg-error', requestId: d.requestId, placeholderId: d.placeholderId, elementId: d.elementId, message });
+            setFeedback(message);
             return;
           }
           const jobId = 'bg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
           const progressUrl = '/dsh-canvas/remove-background-progress?cwd=' + encodeURIComponent(current.cwd || '') + '&project=' + encodeURIComponent(current.project || '') + '&jobId=' + encodeURIComponent(jobId);
           const updateProgress = (progress) => {
-            if (!progress) return;
+            if (!progress || removeProgressTimer.current !== timer || origin !== canvasLoadToken.current) return;
             setRemoveProgress(progress);
             post({ type: 'placeholder-progress', placeholderId: d.placeholderId, percent: progress.percent, stage: progress.stage, message: progress.message });
-            const value = Number(progress.percent);
-            const suffix = Number.isFinite(value) ? ' ' + Math.round(Math.max(0, Math.min(100, value))) + '%' : '';
-            if (progress.stage !== 'complete' && progress.stage !== 'error') setFeedback(String(progress.message || '本地去背景处理中…') + suffix);
+            if (progress.stage !== 'complete' && progress.stage !== 'error') setFeedback(String(progress.message || '本地去背景处理中…'));
           };
           setRemoveProgress({ ok: true, jobId, stage: 'starting', message: '正在启动本地 rembg…', percent: 1 });
-          setFeedback('正在准备本地 rembg… 1%');
-          removeProgressTimer.current = window.setInterval(() => {
+          setFeedback('正在准备本地去背景…');
+          const timer = removeProgressTimer.current = window.setInterval(() => {
             fetch(progressUrl, { cache: 'no-store' })
               .then((r) => r.json())
               .then(updateProgress)
@@ -1629,8 +2257,10 @@
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
               if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '本地去背景失败');
-              clearInterval(removeProgressTimer.current);
+              if (removeProgressTimer.current !== timer) return;
+              clearInterval(timer);
               removeProgressTimer.current = null;
+              if (origin !== canvasLoadToken.current) { setRemoveProgress(null); return; }
               setRemoveProgress({ ok: true, jobId, stage: 'complete', message: '去背景完成', percent: 100 });
               if (result.data.image && result.data.image.path) {
                 queuedDiskPaths.current.add(result.data.image.path);
@@ -1638,19 +2268,22 @@
               }
               post({ type: 'image-remove-bg-result', requestId: d.requestId, placeholderId: d.placeholderId, elementId: d.elementId, ...result.data });
               setFeedback('✓ 去背景完成（rembg ' + (result.data.model || 'birefnet-general-lite') + '），已生成透明 PNG');
-              window.setTimeout(() => setRemoveProgress(null), 1600);
+              window.setTimeout(() => setRemoveProgress(progress => progress?.jobId === jobId ? null : progress), 1600);
             })
             .catch((err) => {
-              clearInterval(removeProgressTimer.current);
+              if (removeProgressTimer.current !== timer) return;
+              clearInterval(timer);
               removeProgressTimer.current = null;
+              if (origin !== canvasLoadToken.current) { setRemoveProgress(null); return; }
               const message = String((err && err.message) || err);
               setRemoveProgress({ ok: false, jobId, stage: 'error', message, percent: null });
               post({ type: 'image-remove-bg-error', requestId: d.requestId, placeholderId: d.placeholderId, elementId: d.elementId, message });
               setFeedback('⚠ 去背景失败：' + message);
-              window.setTimeout(() => setRemoveProgress(null), 5000);
+              window.setTimeout(() => setRemoveProgress(progress => progress?.jobId === jobId ? null : progress), 5000);
             });
         } else if (d.type === 'request-vectorize') {
           const current = projectRef.current;
+          const origin = canvasLoadToken.current;
           setFeedback('正在分析图片复杂度并选择本地矢量化程序…');
           fetch('/dsh-canvas/vectorize-image', {
             method: 'POST',
@@ -1659,6 +2292,7 @@
           })
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
+              if (origin !== canvasLoadToken.current) return;
               if (!result.ok || !result.data || !result.data.ok || !result.data.image) throw new Error(result.data && result.data.error || '本地矢量化失败');
               const image = result.data.image;
               queuedDiskPaths.current.add(image.path);
@@ -1671,8 +2305,9 @@
               const qualityWarning = Array.isArray(quality.warnings) && quality.warnings.length ? '；' + quality.warnings[0] : '';
               setFeedback('✓ 已用 ' + modeLabel + ' + ' + String(result.data.backend || '本地程序') + ' 生成 SVG' + complexity + qualityLabel + '，已加入画布' + qualityWarning);
             })
-            .catch((err) => setFeedback('⚠ 转矢量失败：' + String((err && err.message) || err)));
+            .catch((err) => origin === canvasLoadToken.current && setFeedback('⚠ 转矢量失败：' + String((err && err.message) || err)));
         } else if (d.type === 'import-external-file') {
+          if (d.token && d.token !== requestScene) return;
           // 外部拖入是用户明确操作，允许导入；普通 agent 工具结果不会发送此消息。
           if (d.explicit !== true) {
             setFeedback('已忽略非用户发起的文件导入');
@@ -1683,27 +2318,41 @@
             setFeedback('请先新建或切换画布项目，再导入 SVG/PDF/AI');
             return;
           }
-          setFeedback('正在导入 ' + String(d.name || '文件') + ' 并生成预览…');
-          fetch('/dsh-canvas/import-file', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...current, sourcePath: d.sourcePath || '', name: d.name || '', kind: d.kind || '', dataURL: d.dataURL || '' })
-          })
-            .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
-            .then((result) => {
-              if (!result.ok || !result.data || !result.data.ok || !result.data.image) throw new Error(result.data && result.data.error || '文件导入失败');
-              const image = result.data.image;
-              queuedDiskPaths.current.add(image.path);
-              if (knownDiskPaths.current) knownDiskPaths.current.add(image.path);
-              pendingRef.current.push({ ...image, explicit: true });
-              flushPending();
-              setFeedback('✓ 已导入 ' + image.name + '，画布会随文件修改自动刷新');
-            })
-            .catch((err) => setFeedback('⚠ 导入文件失败：' + String((err && err.message) || err)));
+          // Reserve these writes before the directory watcher can see any of
+          // their files. Only one large upload is held in the host at a time.
+          const pending = Symbol('source import');
+          materializingImages.current.add(pending);
+          importQueue.current = importQueue.current.then(async () => {
+            if (requestScene !== canvasLoadToken.current) return;
+            setFeedback('正在导入 ' + String(d.name || '文件') + ' 并生成预览…');
+            const binary = d.kind === 'psd' && d.file instanceof Blob;
+            if (binary && (!d.file.size || d.file.size > 128 * 1024 * 1024)) throw new Error('源文件为空或超过 128MB');
+            const headers = binary ? {
+              'Content-Type': 'application/octet-stream',
+              'X-Canvas-PSD': encodeURIComponent(JSON.stringify({ cwd: current.cwd, project: current.project, name: d.name, size: d.file.size }))
+            } : { 'Content-Type': 'application/json' };
+            const response = await fetch('/dsh-canvas/import-file', {
+              method: 'POST', headers,
+              body: binary ? d.file : JSON.stringify({ ...current, sourcePath: d.sourcePath || '', name: d.name || '', kind: d.kind || '', dataURL: d.dataURL || '' })
+            });
+            const result = await response.json();
+            if (requestScene !== canvasLoadToken.current) return;
+            if (!response.ok || !result?.ok || !result.image) throw new Error(result?.error || '文件导入失败');
+            const image = result.image;
+            autoAddBaseline.current?.add(image.path);
+            queuedDiskPaths.current.add(image.path);
+            knownDiskPaths.current?.add(image.path);
+            pendingRef.current.push({ ...image, explicit: true, uniqueSource: true });
+            flushPending();
+            setFeedback('✓ 已导入 ' + image.name + '，画布会随文件修改自动刷新');
+          }).catch(err => {
+            if (requestScene === canvasLoadToken.current) setFeedback('⚠ 导入文件失败：' + String(err.message || err));
+          }).finally(() => materializingImages.current.delete(pending));
         } else if (d.type === 'request-image-edit') {
           const current = projectRef.current;
           // 引擎路由由画布图像引擎设置决定（dsh-codex 或 api），这里只如实显示当前选中的引擎。
           fetch('/dsh-canvas/image-settings').then((r) => r.json()).then((s) => (s && s.engine) || '').catch(() => '').then((engineName) => {
+            if (requestScene !== canvasLoadToken.current) return;
             const via = engineName === 'api' ? 'image2 API' : engineName === 'dsh-codex' ? 'Codex' : '图像引擎';
             setFeedback((d.mode === 'erase' ? '智能擦除' : '图片编辑') + '处理中：使用 ' + via + '（不占用聊天上下文）…');
           });
@@ -1715,6 +2364,7 @@
           })
             .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
             .then((result) => {
+              if (requestScene !== canvasLoadToken.current) return;
               if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '图片编辑失败');
               if (result.data.image && result.data.image.path) {
                 queuedDiskPaths.current.add(result.data.image.path);
@@ -1725,6 +2375,7 @@
               setFeedback('✓ ' + (d.mode === 'erase' ? '智能擦除' : '图片编辑') + '完成（' + engineLabel + '），已生成新图');
             })
             .catch((err) => {
+              if (requestScene !== canvasLoadToken.current) return;
               const message = String((err && err.message) || err);
               post({ type: 'image-edit-error', requestId: d.requestId, placeholderId: d.placeholderId, elementId: d.elementId, message, retryItem: { mode: d.mode, id: d.elementId, fileId: d.fileId, name: d.name, dataURL: d.imageData, width: d.width, height: d.height, sourcePath: d.imagePath, editRootPath: d.editRootPath, editHistory: d.editHistory, editDepth: d.editDepth, prompt: d.prompt, maskData: d.maskData, retryToken: Date.now() } });
               setFeedback('⚠ 图片编辑失败：' + message);
@@ -1732,11 +2383,12 @@
         } else if (d.type === 'image-edit-added') {
           setFeedback('✓ 新图片已加入画布：' + String(d.name || '编辑结果'));
         } else if (d.type === 'request-send-selection-item') {
+          if (d.token && d.token !== requestScene) return;
           if (d.image && d.image.dataURL) {
             window.dispatchEvent(new CustomEvent('dsh-canvas:attach-selection', {
               detail: { images: [d.image], batchId: d.batchId || '', index: Number(d.index || 1), total: Number(d.total || 1) }
             }));
-            setFeedback('✓ 正在发送图片到聊天输入框：' + Number(d.index || 1) + '/' + Number(d.total || 1));
+            if (!frame.closest('.cw-full')) setFeedback('✓ 正在发送图片到聊天输入框：' + Number(d.index || 1) + '/' + Number(d.total || 1));
           } else {
             setFeedback('⚠ 第 ' + Number(d.index || 1) + ' 张所选图片无法读取');
           }
@@ -1763,16 +2415,17 @@
           }
         } else if (d.type === 'chat-gen-resolve-failed' && d.path) {
           // 占位替换失败(占位被删/画布重载等):立即把成图按兜底路径放上画布
-          // (视口锚点 + 240 盒装,与其它生成图同规格),不再等文件扫描慢半拍地救回。
+          // (沿用聊天生图的排列位置 + 240 盒装,与其它生成图同规格),不再等文件扫描慢半拍地救回。
           dispatchGeneratedToCanvas(String(d.path));
-          setFeedback('⚠ ' + (d.message || '占位替换失败') + '，成图已放到画布当前视野');
+          setFeedback('⚠ ' + (d.message || '占位替换失败') + '，成图已重新加入画布');
         } else if (d.type === 'object-png-copied') {
           setFeedback('✓ ' + (d.message || '已复制对象 PNG 原图'));
         } else if (d.type === 'chat-gen-soft-error') {
           // 聊天生图占位/上画布的可恢复失败:只提示,不打成全局「加载失败」
           setFeedback('⚠ ' + (d.message || '聊天生图未能上画布'));
         } else if (d.type === 'error') {
-          setStatus('error');
+          if (d.token && d.token !== canvasLoadToken.current) return;
+          if (!frameReady.current || /^恢复画布失败/.test(d.message || '')) { setSceneBusy(false); setStatus('error'); }
           setFeedback('⚠ ' + (d.message || 'iframe 错误'));
           console.error('canvas iframe error:', d.message);
         } else if (d.type === 'changed') {
@@ -1784,6 +2437,11 @@
           // 快照（无 usedFileIds 字段）保持原行为兼容。删除图片时 usedFileIds
           // 不再包含其 fileId，合并结果自动收缩，与旧全量语义一致。
           const incomingSnapshot = d.snapshot || {};
+          // 选中、平移、切换主题会触发 onChange。只更新内存视图，避免无编辑时反复写盘或抢占版本。
+          if (isCanvasViewChange(incomingSnapshot, previous)) {
+            latestSnapshot.current = { ...previous, appState: incomingSnapshot.appState };
+            return;
+          }
           if (!Array.isArray(incomingSnapshot.usedFileIds)) {
             // 旧版全量快照兼容 + 防清空守卫：任何"存活图片元素"的 fileId 若在
             // incoming.files 中缺失（如还原失败/部分场景），一律从 previous.files
@@ -1797,16 +2455,7 @@
             });
             if (filled) incomingSnapshot.files = incFiles;
           }
-          if (Array.isArray(incomingSnapshot.usedFileIds)) {
-            const mergedFiles = {};
-            const previousFiles = previous.files || {};
-            for (const usedId of incomingSnapshot.usedFileIds) {
-              if (previousFiles[usedId]) mergedFiles[usedId] = previousFiles[usedId];
-            }
-            Object.assign(mergedFiles, incomingSnapshot.files || {});
-            incomingSnapshot.files = mergedFiles;
-          }
-          const snap = markCanvasChanged(incomingSnapshot, previous);
+          const snap = markCanvasChanged(mergeCanvasFiles(incomingSnapshot, previous), previous);
           const previousLive = (previous.elements || []).filter((item) => item && item.type === 'image' && !item.isDeleted);
           const liveImages = (snap.elements || []).filter((item) => item && item.type === 'image' && !item.isDeleted);
           const liveIds = new Set(liveImages.map((item) => item.id));
@@ -1826,7 +2475,7 @@
             const sourceKind = String(custom.dshSourceKind || '').toLowerCase();
             const sourceExtMatch = String(path).toLowerCase().match(/\.([a-z0-9]+)$/);
             const sourceExt = sourceExtMatch ? sourceExtMatch[1] : '';
-            const isDocumentSource = ['svg', 'pdf', 'ai'].indexOf(sourceKind) >= 0 || ['svg', 'pdf', 'ai'].indexOf(sourceExt) >= 0;
+            const isDocumentSource = ['svg', 'pdf', 'ai', 'psd'].indexOf(sourceKind) >= 0 || ['svg', 'pdf', 'ai', 'psd'].indexOf(sourceExt) >= 0;
             const fileDataURL = snap.files && snap.files[item.fileId] && snap.files[item.fileId].dataURL || '';
             const fileMimeMatch = String(fileDataURL).match(/^data:([^;]+)/i);
             const fileMime = fileMimeMatch ? String(fileMimeMatch[1]).toLowerCase() : '';
@@ -1846,10 +2495,14 @@
             if (item.fileId) seenFiles.add(item.fileId);
           }
           latestSnapshot.current = snap;
+          imageStrip.current?.update(snap);
+          videoBridge.current?.(snap);
           if (clearInProgress.current && !liveImages.length) clearInProgress.current = false;
           // 删除必须立即进入写入队列；仅靠 1.5 秒防抖会给切换聊天/卸载
           // 留出窗口，导致另一个聊天读到删除前的旧快照。
-          if (removed.length) saveNow();
+          const previousIds = new Set(previousLive.map(e => e.id));
+          const delivered = liveImages.some(e => e.customData?.dshAutomationOutputId && !previousIds.has(e.id));
+          if (removed.length || delivered) saveNow();
           else scheduleSave();
         } else if (d.type === 'exported') {
           if (d.dataUrl) {
@@ -1859,6 +2512,7 @@
             document.body.appendChild(a);
             a.click();
             a.remove();
+            if (d.index + 1 === d.total) setFeedback('✓ 已请求下载 ' + d.total + ' 个 PNG 文件');
           } else if (d.error && d.error !== 'empty') {
             console.error('canvas export failed:', d.error);
           }
@@ -1883,7 +2537,7 @@
         window.addEventListener('dsh-canvas:add-image', onAdd);
         const openProjectListRef = { current: null };
         const onProjectPick = () => { if (openProjectListRefHolder.current) openProjectListRefHolder.current(); };
-        const onProjectNew = () => { setMoreMenuOpen(false); setProjectDialog({ mode: 'new', value: '新画布项目' }); };
+        const onProjectNew = () => { setMoreMenuOpen(false); startProject(); };
         const onProjectDismiss = () => {
           const current = projectRef.current || {};
           chatProjectAskedRef.current = { sessionId: current.sessionId || '', dismissed: true };
@@ -1901,6 +2555,9 @@
           if (!cwd) return;
           const current = projectRef.current;
           if (current.cwd === cwd && current.sessionId === sessionId) return;
+          const ticket = ++projectSwitchToken.current;
+          setProjectDialog(null);
+          setProjectSearch('');
           const project = chosenProject(cwd, sessionId, !current.cwd && !current.sessionId);
           if (project) {
             loadProject({ cwd, sessionId, project }, true);
@@ -1912,16 +2569,15 @@
           // 否则用户马上切回原聊天时，loadState 可能先读到删除前的旧快照。
           Promise.resolve(preserve).then(() => {
             // 保存期间可能又切回了原聊天；过期的清空动作不能覆盖当前画布。
-            if (activeChatCwd !== cwd || activeChatSessionId !== sessionId) return;
+            if (ticket !== projectSwitchToken.current || activeChatCwd !== cwd || activeChatSessionId !== sessionId) return;
             const emptySnapshot = { elements: [], appState: { viewBackgroundColor: canvasDefaultBackground(), openMenu: null }, files: {} };
             projectRef.current = { cwd, sessionId, project: '' };
             setProjectInfo({ cwd, sessionId, project: '' });
             latestSnapshot.current = emptySnapshot;
             switchingProject.current = true;
             postSceneLoad(emptySnapshot);
-            setTimeout(() => { switchingProject.current = false; }, 1000);
-            setFeedback('已切换聊天；请选择、新建或导入画布项目');
-          });
+            setFeedback('');
+          }).catch(err => setFeedback('⚠ 未切换，当前画布保存失败：' + err.message));
         };
         window.addEventListener('dsh-canvas:project-context', onProjectContext);
         window.addEventListener('message', onFrameMessage);
@@ -1948,7 +2604,11 @@
         let disposed = false;
         let pollTimer = 0;
         let activeController = null;
+        // Require two consecutive direct checks for the same binding. A save can
+        // temporarily unlink the old file just before the replacement is ready.
+        let previousMissing = new Map();
         knownDiskPaths.current = null;
+        autoAddBaseline.current = null;
         queuedDiskPaths.current.clear();
         const scheduleNext = () => {
           clearTimeout(pollTimer);
@@ -1969,12 +2629,37 @@
           const snapshot = latestSnapshot.current || {};
           const liveImages = (snapshot.elements || []).filter((item) => item && item.type === 'image' && !item.isDeleted);
           const projectRoot = currentProjectPath();
-          // Task assets are intentionally excluded from the project directory scan.
-          // Check explicitly imported layered exports by path, so a missing scan
-          // entry cannot be mistaken for a Finder deletion.
-          const isLayeredOutput = (path) => canvasPathWithin(projectRoot + '/outputs/图片拆层', path || '');
-          const sourceElements = liveImages.filter((item) => item.customData && canvasPathWithin(projectRoot, item.customData.dshSourcePath || '') && !isLayeredOutput(item.customData.dshSourcePath));
-          const externalSourceElements = liveImages.filter((item) => item.customData && item.customData.dshSourcePath && (!canvasPathWithin(projectRoot, item.customData.dshSourcePath) || isLayeredOutput(item.customData.dshSourcePath)));
+          // Chat images initially point at an archive excluded from the folder scan.
+          // During materialization the same element is rebound to its assets copy.
+          const isScanExcluded = (path) => canvasPathWithin(projectRoot + '/outputs/图片拆层', path)
+            || canvasPathWithin(projectRoot + '/DSH聊天生成图片', path);
+          const sourceElements = [];
+          const externalSourceElements = [];
+          for (const item of liveImages) {
+            const path = item.customData?.dshSourcePath;
+            if (!path || materializingImages.current.has(item.id)) continue;
+            if (canvasPathWithin(projectRoot, path) && !isScanExcluded(path)) sourceElements.push(item);
+            else externalSourceElements.push(item);
+          }
+          const scanToken = canvasLoadToken.current;
+          const scanIsCurrent = () => !disposed && scanToken === canvasLoadToken.current && currentProjectPath() === projectRoot;
+          const liveSources = () => new Map((latestSnapshot.current?.elements || [])
+            .filter(item => item && item.type === 'image' && !item.isDeleted).map(item => [item.id, item]));
+          const lastMissing = previousMissing;
+          const nextMissing = new Map();
+          previousMissing = nextMissing;
+          const confirmedMissing = (source) => {
+            const key = JSON.stringify([scanToken, projectRoot, source.fileId, source.customData.dshSourcePath]);
+            nextMissing.set(source.id, key);
+            return lastMissing.get(source.id) === key;
+          };
+          const sameSource = (original, live) => {
+            const pending = pendingRenames.current.get(original.id);
+            if (pending?.expiresAt && pending.expiresAt <= Date.now()) pendingRenames.current.delete(original.id);
+            const item = live.get(original.id);
+            return item && original.fileId === item.fileId && !materializingImages.current.has(item.id)
+              && item.customData?.dshSourcePath === original.customData.dshSourcePath && !pendingRenames.current.has(item.id);
+          };
           const sourcePaths = new Set(sourceElements.map((item) => item.customData.dshSourcePath));
           for (const path of sourcePaths) queuedDiskPaths.current.delete(path);
           projectSyncBusy.current = true;
@@ -2031,7 +2716,8 @@
           fetch('/dsh-canvas/project-files', requestInit)
             .then((r) => r.json())
             .then(async (result) => {
-              if (disposed || !result || !result.ok || !Array.isArray(result.images)) return;
+              if (!scanIsCurrent() || !result || !result.ok || !Array.isArray(result.images)) return;
+              const live = liveSources();
               const filesByPath = new Map(result.images.map((item) => [item.path, item]));
               const diskPaths = new Set(filesByPath.keys());
               for (const path of [...queuedDiskPaths.current]) if (!diskPaths.has(path)) queuedDiskPaths.current.delete(path);
@@ -2039,6 +2725,7 @@
               const missingIds = [];
               for (const element of sourceElements) {
                 const source = element.customData || {};
+                if (!sameSource(element, live)) continue;
                 // 图层编辑的临时提取图（dshScratch）落在 outputs/ 下，而项目素材扫描在 depth 0
                 // 就跳过 outputs/，它永远不会出现在 project-files 列表里。若不跳过，这里的
                 // “访达删除对账”会在加入画布约 2 秒后就把元素移除，提交编辑时报“原图已不在画布中”。
@@ -2058,21 +2745,17 @@
                 }
                 const disk = filesByPath.get(source.dshSourcePath);
                 if (!disk) {
-                  const pendingRename = pendingRenames.current.get(element.id);
-                  if (pendingRename && (!pendingRename.expiresAt || pendingRename.expiresAt > Date.now())) continue;
-                  if (pendingRename) pendingRenames.current.delete(element.id);
-                  finderRemovingIds.current.add(element.id);
-                  missingIds.push(element.id);
+                  // A capped or concurrent directory listing is never proof of deletion.
+                  externalSourceElements.push(element);
                   continue;
                 }
                 if (Math.abs(Number(disk.mtime || 0) - Number(source.dshSourceMtime || 0)) > 1 || (Number(source.dshSourceSize || 0) > 0 && Number(disk.size || 0) !== Number(source.dshSourceSize || 0))) {
                   updates.set(element.id, disk.mtime);
-                  post({ type: 'refresh-source', elementId: element.id, ...disk });
+                  post({ type: 'refresh-source', elementId: element.id, ...disk, expectedPath: source.dshSourcePath });
                 }
               }
               if (missingIds.length) {
-                post({ type: 'remove-sources', ids: missingIds });
-                setFeedback('✓ 已同步访达删除：画布移除 ' + missingIds.length + ' 张图片');
+                post({ type: 'remove-sources', ids: missingIds, expectedPaths: Object.fromEntries(missingIds.map(id => [id, live.get(id).customData.dshSourcePath])) });
               }
               // 项目目录新增文件 → 自动加入画布（对齐「文件夹实时刷新」的心智模型：
               // Illustrator/Photoshop 另存、访达拷贝进项目的新图，画布自动长出来）。
@@ -2099,13 +2782,16 @@
                     const stored = localStorage.getItem('dsh-canvas-autoadd-baseline:' + currentProjectPath());
                     autoAddBaseline.current = stored ? new Set(JSON.parse(stored)) : new Set(diskPaths);
                   } catch (errBase) { autoAddBaseline.current = new Set(diskPaths); }
-                } else {
+                } else if (!materializingImages.current.size) {
+                  // Defer discovery until the write response identifies the files owned by this scene.
                   const fresh = [];
                   const verifyQueue = [];
                   for (const item of result.images || []) {
                     if (!item || !item.path) continue;
                     // ADOBE桥接/ 下的文件由桥接轮询器按清单上画布（要打出处印、要 ack），这里跳过以免重复添加。
                     if (isAdobeBridgePath(item.path)) continue;
+                    // These are delivered with the saved scene, including stable node IDs.
+                    if (/^dsh-shot-[a-f0-9-]{36}\.(?:png|jpg)$/i.test(item.name || imageName(item.path))) continue;
                     if (autoAddBaseline.current.has(item.path) || linked.has(item.path) || queuedDiskPaths.current.has(item.path)) continue;
                     const stem = String(item.name || imageName(item.path)).toLowerCase().replace(/(-\d+)+(?=\.[a-z]+$)/i, '').replace(/\.[a-z0-9]+$/i, '');
                     const stemPath = linkedStemPaths.get(stem);
@@ -2115,6 +2801,8 @@
                   }
                   for (const { item, stemPath } of verifyQueue) {
                     const digests = await Promise.all([fileDigestOf(item.path), fileDigestOf(stemPath)]);
+                    if (!scanIsCurrent()) return;
+                    if (autoAddBaseline.current.has(item.path) || queuedDiskPaths.current.has(item.path)) continue;
                     autoAddBaseline.current.add(item.path);
                     if (digests[0] && digests[0] === digests[1]) continue; // 字节一致:物化缓存副本,真重复
                     if (Number(item.mtime || 0) > Date.now() - 15 * 60 * 1000) fresh.push(item); // 内容全新:重新生成的图,放行
@@ -2124,7 +2812,7 @@
                     for (const item of fresh) {
                       queuedDiskPaths.current.add(item.path);
                       if (knownDiskPaths.current) knownDiskPaths.current.add(item.path);
-                      pendingRef.current.push({ ...item, explicit: true });
+                      pendingRef.current.push({ ...item, explicit: true, uniqueSource: true });
                     }
                     flushPending();
                     setFeedback('✓ 检测到项目新增文件，已加入画布：' + fresh.map((f) => f.name || imageName(f.path)).join('、'));
@@ -2138,19 +2826,38 @@
             })
             .then(() => collectPhotoshopOutputs())
             .then(() => {
-              if (disposed || !externalSourceElements.length) return undefined;
-              const sources = externalSourceElements.map((item) => ({ elementId: item.id, path: item.customData.dshSourcePath, name: item.customData.dshFileName || '', mtime: Number(item.customData.dshSourceMtime || 0), size: Number(item.customData.dshSourceSize || 0) }));
-              return fetch('/dsh-canvas/check-sources', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sources }), signal: activeController && activeController.signal })
-                .then((r) => r.json())
-                .then((checked) => {
-                  if (disposed || !checked || !checked.ok || !Array.isArray(checked.changed)) return;
-                  const missingIds = [];
+              if (!scanIsCurrent() || !externalSourceElements.length) return;
+              const byId = new Map(externalSourceElements.map(item => [item.id, item]));
+              const check = async () => {
+                for (let offset = 0; offset < externalSourceElements.length && scanIsCurrent(); offset += 500) {
+                  const live = liveSources();
+                  const sources = externalSourceElements.slice(offset, offset + 500).filter(item => sameSource(item, live))
+                    .map(({id, customData: source}) => ({elementId: id, path: source.dshSourcePath, name: source.dshFileName || '',
+                      mtime: Number(source.dshSourceMtime || 0), size: Number(source.dshSourceSize || 0)}));
+                  if (!sources.length) continue;
+                  const res = await fetch('/dsh-canvas/check-sources', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({sources}), signal: activeController?.signal});
+                  const checked = await res.json();
+                  if (!scanIsCurrent() || !res.ok || !checked?.ok || !Array.isArray(checked.changed)) return;
+                  const latest = liveSources();
+                  const missing = new Map();
                   for (const changed of checked.changed) {
-                    if (changed.missing) missingIds.push(changed.elementId);
-                    else post({ type: 'refresh-source', ...changed });
+                    const source = byId.get(changed.elementId);
+                    if (!source || !sameSource(source, latest)) continue;
+                    const expectedPath = source.customData.dshSourcePath;
+                    if (changed.missing) {
+                      if (!confirmedMissing(source)) continue;
+                      missing.set(source.id, expectedPath);
+                      finderRemovingIds.current.add(source.id);
+                    } else post({ type: 'refresh-source', ...changed, expectedPath });
                   }
-                  if (missingIds.length) post({ type: 'remove-sources', ids: missingIds });
-                });
+                  if (missing.size) {
+                    post({type: 'remove-sources', ids: [...missing.keys()], expectedPaths: Object.fromEntries(missing)});
+                    setFeedback('✓ 已同步访达删除：画布移除 ' + missing.size + ' 张图片');
+                  }
+                }
+              };
+              return check();
             })
             .catch(() => {})
             .finally(() => {
@@ -2184,6 +2891,7 @@
         };
       }, [on, projectInfo.cwd, projectInfo.project]);
 
+      const adobePoller = React.useRef(null);
       // Adobe 桥接轮询：心跳握手 + 把 PS/AI 面板送来的图层放上画布（features/adobe-bridge/00-bridge.js）。
       // 与上面的项目轮询互不干扰：桥接文件由这里按清单添加，通用自动上画布已跳过 ADOBE桥接/。
       React.useEffect(() => {
@@ -2202,8 +2910,9 @@
           },
           setFeedback
         });
+        adobePoller.current = poller;
         poller.start();
-        return () => poller.stop();
+        return () => { adobePoller.current = null; poller.stop(); };
       }, [on, projectInfo.cwd, projectInfo.project]);
 
       // 「更多」菜单打开时查桥接安装状态：缺什么才显示对应安装按钮（features/adobe-bridge/00-bridge.js）。
@@ -2241,15 +2950,307 @@
       const progressPercent = removeProgress && Number.isFinite(Number(removeProgress.percent))
         ? Math.max(0, Math.min(100, Number(removeProgress.percent)))
         : null;
-      const style = { width: width + 'px' };
+      const [fullWidth, setFullWidth] = React.useState(window.innerWidth);
+      React.useEffect(() => {
+        if (!expanded) return;
+        const resize = () => setFullWidth(window.innerWidth);
+        resize();
+        window.addEventListener('resize', resize);
+        return () => window.removeEventListener('resize', resize);
+      }, [expanded]);
+      const panelWidth = expanded ? fullWidth : width;
+      const style = { width: expanded ? '100%' : width + 'px', '--cw-height': panelWidth <= 736 ? '90px' : '56px' };
+      const phaseLabel = status === 'error' ? '加载失败' : sceneBusy || status === 'loading' ? '加载中' :
+        ({ dirty: '待保存', saving: '保存中', saved: '已保存', error: '未保存' }[savePhase] || '已就绪');
+      const visibleProjects = projectList.items.filter(item => String(item.name).toLowerCase().includes(projectSearch.trim().toLowerCase()));
+      const E = React.createElement;
+      const tool = (kind, title, label, onClick, extra) => E('button', {
+        type: 'button', title, 'aria-label': title, onClick, className: 'cw-action cw-' + kind, ...extra
+      }, benchIcon(kind), label && E('span', null, label));
+      const hideLayers = () => setLayeredImage(v => v && !v.hidden ? { ...v, hidden: true } : v);
+      const dismissTools = () => { setMoreMenuOpen(false); setCanvasArrangeOpen(false); };
+      const toolbarRef = React.useRef(null);
+      const chatAvailable = on && !editorVisible && !materials && !automationOpen &&
+        !projectDialog && !imageSettings && !modelDialog && !textRebuild && (!layeredImage || layeredImage.hidden);
+      const chatAllowed = chatAvailable && expanded;
+      const chatVisible = chatAllowed && chatMode !== 'hidden';
+      const clipTarget = videoMode && !sceneBusy && projectInfo.project ? videoTarget : null;
+      const splitVideo = !expanded && chatAvailable && !!clipTarget;
+      React.useLayoutEffect(() => {
+        if (!clipTarget?.request) return;
+        if (expanded) setChatMode(mode => mode === 'hidden' ? 'compose' : mode);
+        // The native conversation slot can be absent while opening a session.
+        const timer = setTimeout(() => clipTarget.act('unavailable'), 2000);
+        return () => clearTimeout(timer);
+      }, [expanded, clipTarget?.request]);
+      React.useLayoutEffect(() => {
+        const overlay = toolbarRef.current?.closest('.dsh-canvas-overlay');
+        if ((!chatVisible && !splitVideo) || !overlay) return;
+        publishCanvasChat({
+          overlay, sessionId: projectInfo.sessionId, mode: splitVideo ? 'split' : chatMode, setMode: setChatMode,
+          videoMode, videoTarget: clipTarget, controlProgress,
+          count: videoMode || sceneBusy || !projectInfo.project ? 0 : batchSelection.length,
+          attach: () => post({ type: 'attach-selection', token: canvasLoadToken.current, ids: batchSelection })
+        });
+        return () => publishCanvasChat(null);
+      }, [chatVisible, splitVideo, chatMode, videoMode, clipTarget, controlProgress, batchSelection, sceneBusy, projectInfo.sessionId, projectInfo.project]);
+      React.useEffect(() => {
+        if (!expanded) return;
+        const reveal = event => {
+          if (event.detail?.index > 1) return;
+          setChatMode(mode => mode === 'hidden' ? 'compose' : mode);
+          focusCanvasComposer();
+        };
+        window.addEventListener('dsh-canvas:attach-selection', reveal);
+        return () => window.removeEventListener('dsh-canvas:attach-selection', reveal);
+      }, [expanded]);
+      React.useEffect(() => { setChatMode('compose'); }, [projectInfo.sessionId]);
+      // Actions inside the iframe open these panels in the parent document.
+      // Transfer keyboard focus as well so Escape cannot reach the drawing underneath.
+      const activePanel = textRebuild ? '.dsh-text-rebuild-panel' :
+        layeredImage && !layeredImage.hidden ? '.dsh-layers-panel:not(.dsh-automation-panel)' : '';
+      React.useLayoutEffect(() => {
+        if (!on || !activePanel) return;
+        const panel = toolbarRef.current?.parentElement?.querySelector(activePanel);
+        if (!panel) return;
+        const origin = document.activeElement;
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+        return () => {
+          if (panel.contains(document.activeElement) && origin?.isConnected) origin.focus({ preventScroll: true });
+        };
+      }, [on, activePanel, layeredImage?.key, textRebuild?.elementId]);
+      const adobeRequest = React.useRef(null);
+      const [pulling, setPulling] = React.useState('');
+      const pullButton = (app, badge, target, description) => {
+        const label = '取 ' + badge + ' ' + target;
+        const busy = pulling === app;
+        const pull = async () => {
+          if (adobeRequest.current || sceneBusy) return;
+          const current = projectRef.current;
+          if (!current.project) { openProjectList(); return; }
+          const token = canvasLoadToken.current;
+          adobeRequest.current = app;
+          setPulling(app);
+          try {
+            const received = await pullFromAdobe(current, app, message => {
+              if (canvasLoadToken.current === token) setFeedback(message);
+            }, app === 'illustrator' ? { dpi: 150 } : undefined);
+            if (received && canvasLoadToken.current === token) adobePoller.current?.collectNow();
+          } finally {
+            adobeRequest.current = null;
+            setPulling('');
+          }
+        };
+        return E('button', {
+          className: 'cw-pull cw-' + app, type: 'button', 'aria-label': label, 'aria-busy': busy,
+          title: !projectInfo.project ? '先打开一个项目，再' + label : description,
+          disabled: !!pulling || sceneBusy || (projectInfo.project && status !== 'ready'),
+          onClick: pull
+        }, E('b', { 'aria-hidden': true }, badge), E('span', null, busy ? '获取中' : '取' + target));
+      };
+      React.useEffect(() => {
+        if (!on) { setExpanded(false); dismissTools(); return; }
+        const onKey = e => {
+          if (modelDialog) return;
+          if (e.key === 'Escape' && document.querySelector('.dsh-canvas-overlay :is(.vg-voice,.vg-modal)')) return;
+          if (e.key === 'Escape') clearTimeout(previewTimer.current);
+          if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+          // Leave Escape to native command, attachment and model pickers.
+          if (chatVisible && !toolbarRef.current?.closest('.dsh-canvas-overlay')?.contains(e.target)) return;
+          if (moreMenuOpen || canvasArrangeOpen) dismissTools();
+          else if (comparing) setComparing(null);
+          else if (materialTagMenu) setMaterialTagMenu(null);
+          else if (materialPreview) setMaterialPreview(null);
+          else if (projectDialog && !projectDialog.busy) setProjectDialog(null);
+          else if (materials) closeMaterials();
+          else if (automationOpen) setAutomationOpen(false);
+          else if (textRebuild && !textRebuild.busy) {
+            const zoomClose = toolbarRef.current?.parentElement?.querySelector('.dsh-text-zoom-close');
+            if (zoomClose) zoomClose.click(); else setTextRebuild(null);
+          }
+          else if (layeredImage && !layeredImage.hidden) setLayeredImage(v => v ? { ...v, hidden: true } : null);
+          else if (chatVisible && chatMode === 'history') setChatMode('compose');
+          else if (expanded && !textRebuild && (!layeredImage || layeredImage.hidden)) setExpanded(false);
+          else return;
+          e.stopPropagation(); e.preventDefault();
+        };
+        const outside = event => { if (!toolbarRef.current?.contains(event.target)) dismissTools(); };
+        const frameClick = () => { if (document.activeElement === frameRef.current) dismissTools(); };
+        document.addEventListener('keydown', onKey, true);
+        document.addEventListener('pointerdown', outside, true);
+        window.addEventListener('blur', frameClick);
+        return () => {
+          document.removeEventListener('keydown', onKey, true);
+          document.removeEventListener('pointerdown', outside, true);
+          window.removeEventListener('blur', frameClick);
+        };
+      }, [on, moreMenuOpen, canvasArrangeOpen, !!materials, materialTagMenu, materialPreview, comparing, projectDialog, imageSettings, modelDialog, imageSettingsBusy, automationOpen, expanded, textRebuild, layeredImage, chatVisible, chatMode]);
+      React.useEffect(() => {
+        if (!feedback || removeProgress || status === 'error') return;
+        const timer = setTimeout(() => setFeedback(''), feedback.startsWith('⚠') ? 8500 : 3100);
+        return () => clearTimeout(timer);
+      }, [feedback, removeProgress, status]);
+      const railWidth = panelWidth <= 700 ? 49 : 64;
+      const imageReady = !!projectInfo.project && status === 'ready' && !sceneBusy;
+      const imageIds = batchSelection;
+      const selectedFrame = imageIds.length === 1 && latestSnapshot.current?.elements?.find(el =>
+        el.id===imageIds[0] && !el.isDeleted)?.customData?.dshVideoFrame;
+      React.useEffect(() => {
+        setComparing(null); setTransfer(null);
+      },[projectInfo.project,projectInfo.cwd,projectInfo.sessionId,on]);
+      const switchWorkspace = async (toVideo, payload) => {
+        if (editorVisible) return setFeedback('请先完成当前图片编辑');
+        if (transferLock.current || toVideo === videoMode) return;
+        const token=canvasLoadToken.current, current=projectRef.current;
+        const valid=()=>token===canvasLoadToken.current && current.project===projectRef.current.project &&
+          current.sessionId===projectRef.current.sessionId && current.cwd===projectRef.current.cwd && !switchingProject.current;
+        transferLock.current=true;
+        if (payload) setSendingImages(true);
+        try {
+          if (toVideo && current.project && (payload || savePhase==='dirty' || savePhase==='saving')) await flushSave();
+          if (!valid()) return;
+          if (toVideo && payload?.ids) {
+            const available=new Set(videoSources(latestSnapshot.current).map(v=>v.id));
+            if (payload.ids.some(id=>!available.has(id))) return setFeedback('⚠ 请选用画布中已加载的 PNG 或 JPEG 图片');
+          }
+          hideLayers(); closeMaterials(); dismissTools(); setAutomationOpen(false); setComparing(null);
+          if (toVideo) {
+            videoBridge.current?.(latestSnapshot.current);
+            setVideoOpened(true);
+          }
+          setTransfer(toVideo && payload ? {...payload,token} : null);
+          setVideoMode(toVideo);
+          if (!toVideo && payload?.ids) {
+            requestAnimationFrame(()=>{
+              if (!valid()) return;
+              post({type:'focus-image',ids:payload.ids,fit:true,token});
+              setFeedback(payload.note || '已定位到图文画布');
+            });
+          }
+        } catch (err) {
+          if (valid()) setFeedback('⚠ 切换前保存失败，请重试。'+String(err?.message || ''));
+        } finally {
+          transferLock.current=false; setSendingImages(false);
+        }
+      };
+      const sendImages = () => {
+        if (!imageIds.length) return setFeedback('请在画布上选图，或按住 Shift 点选底部缩略图');
+        if (imageIds.length > 30) return setFeedback('一次最多传送 30 张，请减少选区');
+        return switchWorkspace(true,{ids:[...imageIds]});
+      };
+      const compareImages = (requested) => {
+        const scene=latestSnapshot.current;
+        const all=imagesInReadingOrder(scene?.elements||[]).map(el=>({
+          id:el.id,name:el.customData?.dshFileName||'画布图片',url:scene.files?.[el.fileId]?.dataURL,
+          origin:el.customData?.dshVideoFrame?.origin
+        })).filter(v=>v.url);
+        if (all.length<2) return setFeedback('至少需要两张图片才能对比');
+        const chosen=(Array.isArray(requested)?requested:imageIds).map(id=>all.find(v=>v.id===id)).filter(Boolean);
+        const original=chosen.length===1 && all.find(v=>v.id===chosen[0].origin);
+        const items=original ? [original,chosen[0],...all.filter(v=>v!==original&&v!==chosen[0])] :
+          chosen.length>1 ? chosen : [...chosen,...all.filter(v=>v!==chosen[0])];
+        if (Array.isArray(requested) && (chosen.length!==requested.length || chosen.length<2 && !original)) return null;
+        const comparison={items,item:items[1]};
+        if (expanded) setChatMode(mode=>mode==='history'?'compose':mode);
+        setComparing(comparison);
+        return comparison;
+      };
+      React.useLayoutEffect(()=>{
+        const closePanels=()=>{closeMaterials();setAutomationOpen(false);setComparing(null);hideLayers();dismissTools();};
+        liveControl.current={
+          token:canvasLoadToken.current,video:videoMode,dark:videoDim,toggleTheme:toggleVideoDim,
+          valid:(token,project,sid)=>on && getMode() && imageReady && !switchingProject.current && frameReady.current &&
+            canvasLoadToken.current===token && projectRef.current.project===project && projectRef.current.sessionId===sid &&
+            !editorVisible && !projectDialog && !imageSettings && !modelDialog && !textRebuild && (!layeredImage || layeredImage.hidden),
+          get graph(){return graphControl.current;},
+          ids:imageIds,scene:()=>latestSnapshot.current,save:flushSave,switchWorkspace,closePanels,
+          comparing,materials,jobs:automationOpen,
+          show:op=>{closePanels();if(op==='materials')openMaterials();else setAutomationOpen(true);},
+          compare:ids=>{closePanels();return compareImages(ids);},
+          focusImages:ids=>{closePanels();post({type:'focus-image',token:canvasLoadToken.current,ids,fit:true});},
+          fitImages:async()=>{
+            closePanels();post({type:'fit-artboard',token:canvasLoadToken.current});
+            if (!await requestLiveSnapshot()) throw new Error('画布未响应');
+          },
+          organize:(step,ids,signal)=>new Promise((resolve,reject)=>{
+            const token=canvasLoadToken.current, controlId=graphId();
+            const finish=(count,error)=>{
+              clearTimeout(timer);
+              window.removeEventListener('message',received);
+              signal.removeEventListener('abort',abort);
+              if (error) reject(new Error(error)); else resolve(count);
+            };
+            const abort=()=>finish(0,'图片整理已中止');
+            const received=event=>{
+              const msg=event.data;
+              if (event.source!==frameRef.current?.contentWindow || msg?.controlId!==controlId || msg.token!==token) return;
+              finish(msg.count,msg.error);
+            };
+            const timer=setTimeout(()=>finish(0,'图片整理未确认，请核对画布'),16000);
+            window.addEventListener('message',received);
+            signal.addEventListener('abort',abort,{once:true});
+            closePanels();
+            post({type:'control-organize',controlId,token,op:step.op,tag:step.color,ids,order:step.order,deadline:Date.now()+15000});
+          }),
+          vectorize:async(id,vectorMode,signal,check)=>{
+            const scene=latestSnapshot.current;
+            const el=scene.elements.find(v=>!v.isDeleted && v.id===id);
+            const imageData=scene.files?.[el?.fileId]?.dataURL;
+            if (!el || !/^data:image\/(png|jpeg|jpg|webp|gif|avif|bmp);/i.test(imageData || '')) throw new Error('转矢量需要一张已加载的位图');
+            const res=await fetch('/dsh-canvas/vectorize-image',{method:'POST',signal,headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({...projectRef.current,elementId:id,fileId:el.fileId,name:el.customData?.dshFileName || '画布图片.png',imageData,vectorMode})});
+            const result=await res.json();
+            check();
+            if (!res.ok || !result.ok || !result.image?.path) throw new Error(result.error || '矢量化失败');
+            const path=result.image.path;
+            queuedDiskPaths.current.add(path);
+            knownDiskPaths.current?.add(path);
+            post({type:'add-image',...result.image,kind:'svg',managed:true,sourceElementId:id,explicit:true});
+            return path;
+          },
+          adobe:async(op,direction,ids,check)=>{
+            if (adobeRequest.current) throw new Error('Adobe 正在处理上一条请求');
+            const app=op.endsWith('_ps')?'photoshop':'illustrator';
+            adobeRequest.current=app;setPulling(app);
+            try {
+              return await controlAdobe(app,direction,ids,{project:projectRef.current,scene:()=>latestSnapshot.current,check,
+                collect:()=>adobePoller.current?.collectNow(),feedback:setFeedback,flush:flushSave});
+            } finally {adobeRequest.current=null;setPulling('');}
+          }
+        };
+        return ()=>{liveControl.current=null;};
+      });
+      const imageTool=(icon,label,title,run,props={})=>E('button',{type:'button',title,'aria-label':title,
+        onClick:run,...props},benchIcon(icon,19),E('span',null,label));
+      const imageRail = !videoMode && imageReady && !editorVisible && E('nav',{className:'vg-rail cw-image-rail','aria-label':'图文工具'},
+        E('input',{ref:imagePicker,hidden:true,type:'file',multiple:true,accept:'.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.svg,.pdf,.psd,.ai',
+          onChange:e=>{
+            const files=Array.from(e.target.files || []);e.target.value='';
+            if (files.length && pickerToken.current===canvasLoadToken.current)
+              post({type:'import-images',token:pickerToken.current,files});
+          }}),
+        imageTool('plus','添加','从本机添加图片或设计文件',()=>{
+          pickerToken.current=canvasLoadToken.current;imagePicker.current?.click();
+        },{className:'vg-create'}),
+        imageTool('assets','素材','打开项目素材库',()=>{if(materials)closeMaterials();else {hideLayers();setAutomationOpen(false);openMaterials();}},
+          {'aria-expanded':!!materials}),
+        imageTool('compare','对比','并排对比画布图片',compareImages),
+        imageTool('fit','全览','查看全部图文内容',()=>post({type:'fit-artboard',token:canvasLoadToken.current})),
+        imageTool('transfer',sendingImages?'传送中':'送视频','传送选中图片到视频画布',sendImages,
+          {disabled:sendingImages,className:imageIds.length?'is-linked':''}),
+        selectedFrame && imageTool('film','回原片','定位视频帧的原视频版本',()=>switchWorkspace(true,{frame:selectedFrame})),
+        E('i'),
+        imageTool('settings','模型','模型设置',openImageSettings,{title:'图像、视频与音频 API 设置'}),
+        imageTool(videoDim?'day':'night',videoDim?'浅色':'深色',videoDim?'切换为浅色画布':'切换为深色画布',toggleVideoDim));
       const iframe = React.createElement('iframe', {
         ref: frameRef,
         srcDoc: EXCALIDRAW_SRCDOC_CLEAN,
-        className: 'dsh-canvas-frame',
-        title: 'Infinite Canvas'
+        className: 'dsh-canvas-frame', style: videoMode ? { visibility: 'hidden' } : undefined,
+        title: '无限画布', tabIndex: projectInfo.project ? 0 : -1
       });
       const hidden = !on ? ' dsh-canvas-overlay-hidden' : '';
-      const titlebarSafe = IS_WINDOWS_UI ? ' dsh-canvas-overlay-below-titlebar' : '';
+      const titlebarSafe = IS_WINDOWS_UI ? ' dsh-canvas-overlay-below-titlebar' : IS_MAC_DESKTOP ? ' cw-mac' : '';
       // Windows:每 2 秒实测一次标题栏高度写进内联样式(应用布局稳定前可能量不到)。
       React.useEffect(() => {
         if (!IS_WINDOWS_UI) return undefined;
@@ -2276,35 +3277,56 @@
         return () => { stopped = true; window.clearInterval(timer); };
       }, []);
 
-      return React.createElement('div', { className: 'dsh-canvas-overlay' + titlebarSafe + hidden, style },
+      return React.createElement('div', { className: 'dsh-canvas-overlay' + titlebarSafe + hidden + (expanded ? ' cw-full' : ''), style,
+        'data-video-theme': on ? (videoDim ? 'dark' : 'light') : undefined },
         React.createElement('div', {
           className: 'dsh-canvas-resizer',
-          onPointerDown: startResize,
-          title: '拖动调整宽度'
+          onPointerDown: startResize, hidden: expanded, role: 'separator', tabIndex: 0,
+          'aria-label': '调整画布宽度', 'aria-orientation': 'vertical', 'aria-valuenow': width,
+          'aria-valuemin': 320, 'aria-valuemax': clampPanelWidth(window.innerWidth),
+          onKeyDown: event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            setWidth(clampPanelWidth(event.key === 'Home' ? 320 : event.key === 'End' ? window.innerWidth : width + (event.key === 'ArrowLeft' ? 32 : -32)));
+          },
+          onDoubleClick: () => setWidth(clampPanelWidth(window.innerWidth / 2)),
+          title: '拖动或用左右键调整宽度，双击恢复默认'
         }),
-        React.createElement('div', { className: 'dsh-canvas-toolbar' },
-          React.createElement('span', { className: 'dsh-canvas-title' }, '无限画布'),
-          React.createElement('button', { className: 'dsh-canvas-project', title: '打开项目管理', onClick: openProjectList },
-            React.createElement('span', { className: 'dsh-canvas-project-label' }, '项目：' + (projectInfo.project ? basename(projectInfo.project) : (projectInfo.cwd ? '未选择' : '未绑定'))),
-            React.createElement('span', { className: 'dsh-canvas-project-chevron' }, '⌄')
+        E('div', { className: 'dsh-canvas-toolbar', ref: toolbarRef, role: 'group', 'aria-label': '画布工具',
+          onClick: event => {
+            if (!event.target.closest('.cw-more,.dsh-canvas-more-menu')) setMoreMenuOpen(false);
+            if (!event.target.closest('.cw-arrange,.dsh-arrange-pop')) setCanvasArrangeOpen(false);
+          }
+        },
+          E('button', { className: 'cw-project dsh-canvas-project', title: '打开项目管理', 'aria-expanded': !!projectDialog, onClick: () => {
+            if (projectDialog) { if (!projectDialog.busy) setProjectDialog(null); return; }
+            hideLayers(); closeMaterials(); setAutomationOpen(false); openProjectList();
+          } },
+            E('span', { className: 'cw-logo' }, benchIcon('stack', 18)),
+            E('span', { className: 'dsh-canvas-project-label dsh-canvas-title', title: projectInfo.project }, projectInfo.project ? basename(projectInfo.project) : '设计画布'),
+            benchIcon('down', 13)
           ),
-          React.createElement('span', { className: 'dsh-canvas-status dsh-canvas-status-' + status },
-            status === 'ready' ? '已就绪' : (status === 'error' ? '加载失败' : '加载中…')),
-
-          removeProgress ? React.createElement('span', { className: 'dsh-canvas-operation-progress', title: String(removeProgress.message || '') },
-            React.createElement('span', { className: 'dsh-canvas-operation-progress-track' },
-              React.createElement('span', {
-                className: 'dsh-canvas-operation-progress-fill' + (progressPercent === null ? ' is-indeterminate' : ''),
-                style: progressPercent === null ? undefined : { width: progressPercent + '%' }
-              })
-            ),
-            React.createElement('span', { className: 'dsh-canvas-operation-progress-label' }, progressPercent === null ? '处理中…' : Math.round(progressPercent) + '%')
-          ) : null,
-          feedback
-            ? React.createElement('span', { className: 'dsh-canvas-feedback' }, feedback)
-            : React.createElement('span', { className: 'dsh-canvas-hint' }, '图片可移动/缩放/旋转/裁剪 · 画笔标注'),
-          React.createElement('div', { style: { position: 'relative', display: 'inline-flex' } },
-            React.createElement('button', { className: 'dsh-canvas-tb', title: '按类型/时间/尺寸/大小/名称或颜色标记整理画布图片，可撤销', onClick: () => setCanvasArrangeOpen((value) => !value) }, '整理图片'),
+          projectInfo.project ? E('button', { className: 'cw-sync is-' + (status === 'error' ? 'error' : savePhase), title: phaseLabel + ' · 点击保存', 'aria-label': phaseLabel + '，保存当前画布', disabled: sceneBusy || status !== 'ready', onClick: () => saveExplicitly(false) },
+            E('i'), E('span', null, phaseLabel)) : null,
+          E('div', { className: 'cw-modes', role: 'group', 'aria-label': '创作模式' },
+            [false, true].map(isVideo => E('button', {
+              key: String(isVideo), type: 'button', 'aria-pressed': videoMode === isVideo,
+              onClick: () => switchWorkspace(isVideo)
+            }, benchIcon(isVideo ? 'film' : 'assets', 15), isVideo ? '视频' : '图文'))),
+          E('div', { className: 'cw-spacer' }),
+          E('div', { className: 'cw-adobe', role: 'group', 'aria-label': '从 Adobe 导入' },
+            pullButton('photoshop', 'Ps', '图层', '将 Photoshop 当前选中的图层放到画布'),
+            pullButton('illustrator', 'Ai', '对象', '将 Illustrator 选中对象以 150 dpi 透明 PNG 放到画布')
+          ),
+          tool('assets', '素材库', '素材库', () => {
+            if (materials) return closeMaterials();
+            hideLayers(); setAutomationOpen(false); setProjectDialog(null); openMaterials();
+          }, { 'aria-pressed': !!materials }),
+          tool('tasks', '后台任务', automationActive ? '任务 ' + automationActive : '任务', () => {
+            hideLayers(); closeMaterials(); setProjectDialog(null); setAutomationOpen(v => !v);
+          }, { 'aria-pressed': automationOpen, 'data-busy': !!automationActive }),
+          projectInfo.project && !videoMode ? E(React.Fragment, null,
+            tool('arrange', '整理图片', '整理', () => setCanvasArrangeOpen(v => !v), { 'aria-expanded': canvasArrangeOpen }),
             canvasArrangeOpen ? React.createElement('div', { className: 'dsh-arrange-pop' },
               React.createElement('label', { className: 'dsh-arrange-field' }, '排序',
                 React.createElement('select', { value: canvasArrangeOrder, onChange: (event) => setCanvasArrangeOrder(event.target.value) },
@@ -2324,27 +3346,23 @@
               ),
               React.createElement('button', { className: 'dsh-arrange-run', onClick: () => { setCanvasArrangeOpen(false); post({ type: 'arrange-images', order: canvasArrangeOrder, tag: canvasArrangeTag }); } }, '整理'),
               React.createElement('button', { onClick: () => setCanvasArrangeOpen(false) }, '取消')
-            ) : null
-          ),
-          React.createElement('button', { className: 'dsh-canvas-tb', title: '将选中的对象分别导出为 PNG；图片使用原图像素，SVG 按文件画板原尺寸渲染，PSD/AI/PDF 使用文件预览', onClick: () => post({ type: 'export-selected' }) }, '导出选中 PNG'),
-          React.createElement('button', { className: 'dsh-canvas-tb', title: '本地素材库：常用图片发送到画布或聊天', onClick: () => openMaterials() }, '素材库'),
-          React.createElement('button', { className: 'dsh-canvas-tb', title: '指定文件夹或选中图片，在后台批量处理', onClick: () => setAutomationOpen(value => !value) }, automationActive ? '后台任务 ' + automationActive : '后台任务'),
-          React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-tb-adobe', title: '把 Photoshop 里当前选中的图层拉到画布（PS 需已打开文档并选中图层；不用在 PS 里点任何面板）', disabled: !projectInfo.project, onClick: () => { void pullFromAdobe(projectRef.current, 'photoshop', setFeedback); } }, '取 Ps 图层'),
-          React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-tb-adobe', title: '把 Illustrator 里当前选中的对象拉到画布（AI 需已打开文档并选中对象；150 dpi 透明 PNG）', disabled: !projectInfo.project, onClick: () => { void pullFromAdobe(projectRef.current, 'illustrator', setFeedback, { dpi: 150 }); } }, '取 Ai 对象'),
-          React.createElement('button', {
-            className: 'dsh-canvas-tb dsh-canvas-more',
-            title: '更多画布操作',
-            onClick: () => setMoreMenuOpen((value) => !value)
-          }, '更多 ···'),
-          React.createElement('button', {
-            className: 'dsh-canvas-tb dsh-canvas-tb-close',
-            title: '收起画布面板，画布内容会保存',
-            onClick: () => { saveNow(); clearTimeout(saveTimer.current); setMode(false); }
-          }, '收起画布'),
-          moreMenuOpen ? React.createElement('div', { className: 'dsh-canvas-more-menu' },
+            ) : null,
+            tool('export', '导出选中 PNG', '导出', () => post({ type: 'export-selected' }), { disabled: sceneBusy, title: '将每个选中对象分别导出为 PNG' })
+          ) : null,
+          tool('more', '更多画布操作', null, () => setMoreMenuOpen(v => !v), { 'aria-expanded': moreMenuOpen }),
+          E('i', { className: 'cw-divider' }),
+          tool(expanded ? 'shrink' : 'expand', expanded ? '恢复分栏' : '放大画布', null, () => setExpanded(v => !v)),
+          tool('close', '收起画布', null, () => saveExplicitly(true)),
+          moreMenuOpen ? E('div', { className: 'dsh-canvas-more-menu', role: 'group', 'aria-label': '更多画布操作' },
+            E('button', { onClick: () => { setMoreMenuOpen(false); void saveExplicitly(false); }, disabled: !projectInfo.project }, benchIcon('save', 16), '保存当前画布'),
+            E('button', { onClick: () => { setMoreMenuOpen(false); openProjectFolder(); }, disabled: !projectInfo.project }, benchIcon('folder', 16), '打开项目文件夹'),
+            E('div', { className: 'cw-group' }, '工作台'),
+            E('button', { onClick: openImageSettings }, benchIcon('settings', 16), '图像引擎设置'),
+            E('button', { onClick: openVideoSettings }, benchIcon('film', 16), '视频模型设置'),
+            E('button', { onClick: openVoiceSettings }, benchIcon('mic', 16), '配音模型设置'),
             updateInfo && updateInfo.supported === false ? null : React.createElement('button', {
               title: updateInfo && updateInfo.hasUpdate ? '一键更新到 ' + updateInfo.latest + '（应用自带安装器，完成后需重启 DSH）' : '检查 npm 上的最新版本（官方源/大陆镜像自动切换）',
-              disabled: updating || (updateInfo && updateInfo.hasUpdate === false && updateInfo.latest),
+              disabled: updating,
               onClick: () => {
                 if (!(updateInfo && updateInfo.hasUpdate)) { refreshUpdateInfo(false); return; }
                 setUpdating(true);
@@ -2364,7 +3382,7 @@
                   })
                   .catch((err) => { setUpdating(false); setFeedback('⚠ 更新请求失败:' + String((err && err.message) || err)); });
               }
-            }, updating ? '⏳ 更新中…' : (updateInfo && updateInfo.hasUpdate ? '🔄 更新到 ' + updateInfo.latest + '（当前 ' + updateInfo.current + '）' : '🔄 检查更新')),
+            }, benchIcon('refresh', 16), updating ? '更新中…' : (updateInfo && updateInfo.hasUpdate ? '更新到 ' + updateInfo.latest + '（当前 ' + updateInfo.current + '）' : '检查更新')),
             React.createElement('button', {
               title: toolchain && toolchain.items && Object.values(toolchain.items).some((v) => v && v.state === 'error')
                 ? '部分工具准备失败,点此重试'
@@ -2383,47 +3401,60 @@
                     setFeedback('⚠ 部分工具失败: ' + errors.map(([k, v]) => k + '(' + String(v.error || '').slice(0, 30) + ')').join('、') + ' — 正在重试…');
                     fetch('/dsh-canvas/toolchain-prepare', { method: 'POST', headers: { 'Content-Type': 'application/json' } }).catch(() => {});
                   } else {
-                    setFeedback('✓ 本地工具链全部就绪');
+                    setFeedback(items.dshCodex?.updateWarning
+                      ? 'Codex 已登录，本机组件可用。自动更新未完成，详情见图像引擎设置。'
+                      : '✓ 本地工具链全部就绪');
                   }
                 }).catch(() => setFeedback('⚠ 工具链状态读取失败'));
               }
-            }, toolchain && toolchain.items && Object.values(toolchain.items).some((v) => v && v.state === 'error')
-              ? '🛠 本地工具链(有失败,点击重试)'
-              : '🛠 本地工具链状态'),
+            }, benchIcon('tools', 16), toolchain && toolchain.items && Object.values(toolchain.items).some((v) => v && v.state === 'error')
+              ? '本地工具链(有失败,点击重试)'
+              : '本地工具链状态'),
             React.createElement('button', {
-              title: '开启后画布背景跟随 macOS 系统外观，关闭则跟随 DSH 的主题设置',
+              title: '图文和视频一起跟随系统外观，关闭后跟随 DSH 主题',
               onClick: () => {
                 const next = !canvasBgFollowSystem;
+                manualTheme.current = null;
+                try { localStorage.removeItem('dsh.video.dark'); } catch {}
                 bgFollowSystemRef.current = next;
                 setCanvasBgFollowSystem(next);
                 try { window.localStorage.setItem('dsh-canvas-bg-follow-system', next ? '1' : '0'); } catch (error) {}
                 setFeedback(next ? '✓ 画布背景已改为跟随系统外观' : '✓ 画布背景已改为跟随 DSH 主题');
               }
-            }, (canvasBgFollowSystem ? '☑' : '☐') + ' 画布背景跟随系统'),
-            React.createElement('button', { onClick: () => { setMoreMenuOpen(false); openProjectFolder(); }, disabled: !projectInfo.project }, '📁 打开项目文件夹'),
-            React.createElement('button', { onClick: openImageSettings }, '⚙ 图像引擎设置'),
-            adobeInstall.scriptsInstalled ? null : React.createElement('button', { title: '检测到 Photoshop / Illustrator 的「文件 → 脚本」菜单里还没有 DSH 桥接入口。两款应用的脚本目录都属于系统管理员，会弹出 macOS 密码对话框（密码由系统收集，插件接触不到），只需一次；装完重启 PS/AI 生效，此按钮随之消失。不装也不影响画布里的「取 Ps 图层」「→Ps」', onClick: () => { setMoreMenuOpen(false); void installAdobeBridgeScripts(setFeedback, true).then(() => fetchAdobeBridgeInstallStatus()).then(setAdobeInstall); } }, '🔐 安装 PS / AI 菜单面板（需 Mac 密码）'),
-            adobeInstall.cepInstalled ? null : React.createElement('button', { title: '检测到常驻桥接面板未安装。CEP 扩展装在用户级目录不需要管理员密码，可停靠、自动轮询发件箱；适用 Illustrator（各版本，入口「窗口 → 扩展功能」）与 Photoshop ≤2024（入口「窗口 → 扩展（旧版）」）。Photoshop 2025 起 Adobe 已移除旧扩展系统，PS 2025+ 请用画布上的「取 Ps 图层」「→Ps」或菜单里的一键脚本。装好后此按钮自动消失', onClick: () => { setMoreMenuOpen(false); void installAdobeBridgeCepPanel(setFeedback).then(() => fetchAdobeBridgeInstallStatus()).then(setAdobeInstall); } }, '🧩 安装常驻面板（Illustrator / PS≤2024）'),
-            React.createElement('button', { onClick: () => { setMoreMenuOpen(false); saveNow(); setFeedback('✓ 已保存当前画布'); }, disabled: !projectInfo.project }, '保存当前画布'),
-            React.createElement('button', { className: 'dsh-canvas-more-danger', title: '先备份画布，再把项目图片移入画布回收站', onClick: () => { setMoreMenuOpen(false); backupAndClear(); }, disabled: !projectInfo.project }, '清空当前画布')
+            }, benchIcon('board', 16), '画布背景跟随系统', E('i', { className: 'cw-switch' + (canvasBgFollowSystem ? ' is-on' : '') })),
+            adobeInstall.scriptsInstalled ? null : React.createElement('button', { title: '检测到 Photoshop / Illustrator 的「文件 → 脚本」菜单里还没有 DSH 桥接入口。两款应用的脚本目录都属于系统管理员，会弹出 macOS 密码对话框（密码由系统收集，插件接触不到），只需一次；装完重启 PS/AI 生效，此按钮随之消失。不装也不影响画布里的「取 Ps 图层」「→Ps」', onClick: () => { setMoreMenuOpen(false); void installAdobeBridgeScripts(setFeedback, true).then(() => fetchAdobeBridgeInstallStatus()).then(setAdobeInstall); } }, '安装 PS / AI 菜单面板（需 Mac 密码）'),
+            adobeInstall.cepInstalled ? null : React.createElement('button', { title: '检测到常驻桥接面板未安装。CEP 扩展装在用户级目录不需要管理员密码，可停靠、自动轮询发件箱；适用 Illustrator（各版本，入口「窗口 → 扩展功能」）与 Photoshop ≤2024（入口「窗口 → 扩展（旧版）」）。Photoshop 2025 起 Adobe 已移除旧扩展系统，PS 2025+ 请用画布上的「取 Ps 图层」「→Ps」或菜单里的一键脚本。装好后此按钮自动消失', onClick: () => { setMoreMenuOpen(false); void installAdobeBridgeCepPanel(setFeedback).then(() => fetchAdobeBridgeInstallStatus()).then(setAdobeInstall); } }, '安装常驻面板（Illustrator / PS≤2024）'),
+            React.createElement('button', { className: 'dsh-canvas-more-danger', title: '先备份画布，再把项目图片移入画布回收站', onClick: () => { setMoreMenuOpen(false); backupAndClear(); }, disabled: !projectInfo.project }, benchIcon('close', 16), '清空当前画布')
           ) : null
         ),
-        imageSettings ? React.createElement('div', { className: 'dsh-canvas-engine-dialog' },
-          React.createElement('div', { className: 'dsh-canvas-engine-card' },
-            React.createElement('div', { className: 'dsh-canvas-project-dialog-heading' },
-              React.createElement('div', null,
-                React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '图像生成引擎'),
-                React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '选择一种图片生成路线；状态、安装、登录、密钥与连接检测都可在这里完成。')
-              ),
-              React.createElement('button', { className: 'dsh-canvas-project-dialog-close', onClick: () => { if (!imageSettingsBusy) setImageSettings(null); } }, '×')
+        feedback || removeProgress ? E('div', { className: 'cw-notice' + (feedback.startsWith('⚠') ? ' is-error' : ''), role: feedback.startsWith('⚠') ? 'alert' : 'status' },
+          removeProgress ? React.createElement('span', { className: 'dsh-canvas-operation-progress', title: String(removeProgress.message || '') },
+            React.createElement('span', { className: 'dsh-canvas-operation-progress-track' },
+              React.createElement('span', {
+                className: 'dsh-canvas-operation-progress-fill' + (progressPercent === null ? ' is-indeterminate' : ''),
+                style: progressPercent === null ? undefined : { width: progressPercent + '%' }
+              })
             ),
+            React.createElement('span', { className: 'dsh-canvas-operation-progress-label' }, progressPercent === null ? '处理中…' : Math.round(progressPercent) + '%')
+          ) : null,
+          E('span', { className: 'cw-notice-text' }, feedback.replace(/^[✓⚠] /, '')),
+          !removeProgress && tool('close', '关闭提示', null, () => setFeedback(''))
+        ) : null,
+        modelDialog && E(CanvasModelSettings, {
+          category:modelDialog, onSelect:category => category === 'image' ? openImageSettings() : setModelDialog(category),
+          imageBusy:imageSettingsBusy, onClose:closeModelSettings, onAsk:askModelAgent,
+          setup:modelSetup, setSetup:setModelSetup, loadingImage:!!imageSettings?.loading
+        }, imageSettings && E('section', { className:'dsh-canvas-engine-card', hidden:modelDialog !== 'image', 'aria-label':'图像生成引擎' },
+            E('div', null,
+              E('div', { className:'dsh-canvas-project-dialog-title' }, '图像生成引擎'),
+              E('div', { className:'dsh-canvas-project-subtitle' }, '用于生图、编辑和擦除。文字识别与拆层分析还会使用当前聊天模型。')),
             imageSettings.loading ? React.createElement('div', { className: 'dsh-canvas-engine-loading' }, '正在读取本机引擎状态…') : React.createElement(React.Fragment, null,
               React.createElement('div', { className: 'dsh-canvas-engine-options' },
                 React.createElement('label', { className: 'dsh-canvas-engine-option' },
                   React.createElement('input', { type: 'radio', name: 'dsh-image-engine', checked: imageSettings.engine === 'dsh-codex', onChange: () => setImageSettings({ ...imageSettings, engine: 'dsh-codex' }) }),
                   React.createElement('span', null,
-                    React.createElement('strong', null, 'Codex 统一路由 ', React.createElement('em', { className: 'dsh-canvas-engine-badge ' + (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? 'is-ready' : '') }, imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? '可用' : '待配置')),
-                    React.createElement('small', null, '与当前 DSH 的 dsh-codex 共用 ChatGPT OAuth 和订阅额度，生图型号：' + (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.model || 'gpt-image-2.5') + '。')
+                    React.createElement('strong', null, 'Codex 订阅 ', React.createElement('em', { className: 'dsh-canvas-engine-badge ' + (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? 'is-ready' : '') }, imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? '可用' : '待配置')),
+                    React.createElement('small', null, '使用已登录的 ChatGPT 订阅额度，无需另填 API Key。当前图像模型为 ' + (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.model || 'gpt-image-2.5') + '。')
                   )
                 ),
                 React.createElement('label', { className: 'dsh-canvas-engine-option' },
@@ -2446,31 +3477,35 @@
                     }
                   }),
                   React.createElement('span', null, '聊天生图完成后自动上画布',
-                    React.createElement('small', null, '默认开启:生成中在画布显示占位提示,完成后自动加入,无需逐张点「加入画布」。批量生图或大量抽卡重跑时建议关闭,改回卡片手动加入,避免画布被占满。')
+                    React.createElement('small', null, '关闭后，可从聊天卡片手动选择要加入画布的图片。')
                   )
                 )
               ),
               imageSettings.engine === 'dsh-codex' ? React.createElement('div', { className: 'dsh-canvas-engine-setup' },
                 React.createElement('div', { className: 'dsh-canvas-engine-steps' },
-                  React.createElement('div', { className: imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed ? 'is-done' : '' }, React.createElement('b', null, '1'), React.createElement('span', null, '兼容组件', React.createElement('small', null, imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed ? '当前 profile 已加载兼容版' : (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.detail ? imageSettings.health.dshCodex.detail : '请运行画布套件安装/修复')))),
+                  React.createElement('div', { className: imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed ? 'is-done' : '' }, React.createElement('b', null, '1'), React.createElement('span', null, '兼容组件', React.createElement('small', null, imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed ? '已加载本机组件' : (imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.detail ? imageSettings.health.dshCodex.detail : '请运行画布套件安装/修复')))),
                   React.createElement('div', { className: imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.authenticated ? 'is-done' : '' }, React.createElement('b', null, '2'), React.createElement('span', null, '登录 ChatGPT', React.createElement('small', null, imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.authenticated ? 'OAuth 已登录，令牌会自动刷新' : '在浏览器完成独立 OAuth 授权'))),
-                  React.createElement('div', { className: imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? 'is-done' : '' }, React.createElement('b', null, '3'), React.createElement('span', null, '开始使用', React.createElement('small', null, '保存后用于编辑、擦除与文字背景清理')))
+                  React.createElement('div', { className: imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.ready ? 'is-done' : '' }, React.createElement('b', null, '3'), React.createElement('span', null, '开始使用', React.createElement('small', null, '用于生图、编辑、擦除和背景清理')))
                 ),
                 React.createElement('div', { className: 'dsh-canvas-engine-inline-actions' },
                   !(imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed) ? React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy, onClick: installDshCodex }, imageSettingsBusy ? '检查中…' : '检查兼容组件') : null,
                   imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed && !imageSettings.health.dshCodex.authenticated ? React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy, onClick: startCodexLogin }, imageSettingsBusy ? '处理中…' : '使用 ChatGPT 登录') : null,
                   React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: () => refreshImageSettings('状态已刷新') }, '刷新状态'),
-                  React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: () => askDshToConfigure('dsh-codex') }, '让 DSH 帮我配置')
+                  React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: askDshToConfigure }, '让 DSH 帮我配置')
                 )
               ) : React.createElement('div', { className: 'dsh-canvas-engine-setup' },
                 React.createElement('div', { className: 'dsh-canvas-engine-api-grid' },
-                  React.createElement('label', { className: 'dsh-canvas-engine-field' }, React.createElement('span', null, 'API 地址', React.createElement('small', null, '须为 HTTPS；带或不带 /v1 均可')), React.createElement('input', { value: imageSettings.apiBaseUrl || '', onChange: (e) => setImageSettings({ ...imageSettings, apiBaseUrl: e.target.value }), placeholder: 'https://api.example.com' })),
+                  React.createElement('label', { className: 'dsh-canvas-engine-field' }, React.createElement('span', null, 'API 地址', React.createElement('small', null, '须为 HTTPS，带或不带 /v1 均可')), React.createElement('input', {
+                    value: imageSettings.apiBaseUrl || '', placeholder: 'https://api.example.com',
+                    onFocus:e => { e.target.dataset.originalUrl = imageSettings.apiBaseUrl?.trim() || ''; },
+                    onChange:e => setImageSettings({ ...imageSettings, apiBaseUrl:e.target.value, requireKey:true,
+                      ...(e.target.dataset.originalUrl ? {apiKey:'', notice:'地址已变更，请重新填写 API Key。'} : {notice:''}) })
+                  })),
                   React.createElement('label', { className: 'dsh-canvas-engine-field' }, React.createElement('span', null, '模型名称', React.createElement('small', null, '服务商提供的图片编辑模型 ID')), React.createElement('input', { value: imageSettings.apiModel || '', onChange: (e) => setImageSettings({ ...imageSettings, apiModel: e.target.value }), placeholder: 'gpt-image-2' })),
-                  React.createElement('label', { className: 'dsh-canvas-engine-field dsh-canvas-engine-key' }, React.createElement('span', null, 'API Key', React.createElement('small', null, imageSettings.health && imageSettings.health.api && imageSettings.health.api.configured ? '已安全保存；留空保持原密钥' : '仅保存到本机用户目录，不进入项目')), React.createElement('input', { type: 'password', autoComplete: 'new-password', value: imageSettings.apiKey || '', onChange: (e) => setImageSettings({ ...imageSettings, apiKey: e.target.value }), placeholder: imageSettings.health && imageSettings.health.api && imageSettings.health.api.configured ? '••••••••（已配置）' : 'sk-…' }))
+                  React.createElement('label', { className: 'dsh-canvas-engine-field dsh-canvas-engine-key' }, React.createElement('span', null, 'API Key', React.createElement('small', null, !imageSettings.requireKey && imageSettings.health?.api?.configured ? '已安全保存，留空保持原密钥' : '仅保存到本机用户目录，不进入项目')), React.createElement('input', { type: 'password', autoComplete: 'new-password', value: imageSettings.apiKey || '', onChange: (e) => setImageSettings({ ...imageSettings, apiKey: e.target.value }), placeholder: !imageSettings.requireKey && imageSettings.health?.api?.configured ? '••••••••（已配置）' : 'sk-…' }))
                 ),
                 React.createElement('div', { className: 'dsh-canvas-engine-inline-actions' },
-                  React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy || (!(imageSettings.health && imageSettings.health.api && imageSettings.health.api.configured) && !String(imageSettings.apiKey || '').trim()), onClick: testApiSettings }, imageSettingsBusy ? '检测中…' : '保存并检测连接'),
-                  React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: () => askDshToConfigure('api') }, '让 DSH 帮我配置')
+                  React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy || imageSetupIncomplete || (!(imageSettings.health && imageSettings.health.api && imageSettings.health.api.configured) && !String(imageSettings.apiKey || '').trim()), onClick: testApiSettings }, imageSettingsBusy ? '检测中…' : '保存并检测连接')
                 )
               ),
               imageSettings.error ? React.createElement('div', { className: 'dsh-canvas-engine-error' }, '⚠ ' + imageSettings.error) : null,
@@ -2478,25 +3513,27 @@
               React.createElement(ToolchainCard, { toolchain, onRefresh: () => { fetch('/dsh-canvas/toolchain-status').then((r) => r.json()).then((d) => { if (d && d.ok) setToolchain(d.status); }).catch(() => {}); } }),
               React.createElement('div', { className: 'dsh-canvas-engine-note' }, '安全说明：OAuth 与 API Key 分开保存，前端永远读不到完整凭据；不会写入画布项目、聊天消息或 Git 仓库。'),
               React.createElement('div', { className: 'dsh-canvas-project-actions' },
-                React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: () => setImageSettings(null) }, '取消'),
-                React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy, onClick: saveImageSettings }, imageSettingsBusy ? '保存中…' : '保存设置')
+                React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: closeModelSettings }, '关闭'),
+                React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy || imageSetupIncomplete, onClick: saveImageSettings }, imageSettingsBusy ? '保存中…' : '保存设置')
               )
             )
           )
-        ) : null,
-        projectDialog ? React.createElement('div', { className: 'dsh-canvas-project-dialog' },
+        ),
+        projectDialog ? React.createElement('div', { className: 'dsh-canvas-project-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': '画布项目' },
           projectDialog.mode === 'new' ? React.createElement(React.Fragment, null,
             React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '新建画布项目'),
-            React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '项目会创建在当前聊天工作目录中，不需要选择路径。'),
-            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, value: projectDialog.value, placeholder: '例如：橄榄球滤材主图', onChange: (e) => setProjectDialog({ ...projectDialog, value: e.target.value }), onKeyDown: (e) => { if (e.key === 'Escape') setProjectDialog(null); } }),
+            React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '保存到当前工作区'),
+            React.createElement('div', { className: 'dsh-canvas-browser-path', title: projectInfo.cwd }, projectInfo.cwd),
+            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, maxLength: 80, 'aria-label': '项目名称', disabled: projectDialog.busy, value: projectDialog.value, placeholder: '输入项目名称', onChange: e => setProjectDialog({ ...projectDialog, error: '', value: e.target.value }), onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void createProject(); } }),
+            projectDialog.error ? React.createElement('div', { role: 'alert', className: 'dsh-canvas-project-error' }, projectDialog.error) : null,
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
-              React.createElement('button', { className: 'dsh-canvas-tb', onClick: () => setProjectDialog(null) }, '取消'),
-              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => { const clean = projectDialog.value.replace(/[\\/:*?"<>|]/g, '-').trim(); if (!clean) return; loadProject({ cwd: projectInfo.cwd, project: projectInfo.cwd.replace(/[\\/]+$/, '') + '/' + clean }, false); setProjectDialog(null); } }, '创建并打开')
+              React.createElement('button', { className: 'dsh-canvas-tb', disabled: projectDialog.busy, onClick: () => setProjectDialog(null) }, '取消'),
+              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: projectDialog.busy || !projectDialog.value.trim(), onClick: createProject }, projectDialog.busy ? '创建中…' : '创建并打开')
             )
           ) : projectDialog.mode === 'rename' ? React.createElement(React.Fragment, null,
             React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '重命名项目'),
             React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '项目文件夹会同步改名，画布内容和图片不会改变。'),
-            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, value: projectDialog.value, placeholder: '输入新的项目名称', onChange: (e) => setProjectDialog({ ...projectDialog, value: e.target.value }), onKeyDown: (e) => { if (e.key === 'Escape') openProjectList(); if (e.key === 'Enter') renameProject(projectDialog.item, projectDialog.value); } }),
+            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, value: projectDialog.value, placeholder: '输入新的项目名称', onChange: (e) => setProjectDialog({ ...projectDialog, value: e.target.value }), onKeyDown: (e) => { if (e.key === 'Escape') openProjectList(); if (e.key === 'Enter' && !e.nativeEvent.isComposing) renameProject(projectDialog.item, projectDialog.value); } }),
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
               React.createElement('button', { className: 'dsh-canvas-tb', onClick: openProjectList }, '取消'),
               React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => renameProject(projectDialog.item, projectDialog.value) }, '保存名称')
@@ -2511,24 +3548,26 @@
               React.createElement('button', { className: 'dsh-canvas-project-dialog-close', title: '关闭', onClick: () => setProjectDialog(null) }, '×')
             ),
             projectInfo.project ? React.createElement('div', { className: 'dsh-canvas-project-current' },
-              React.createElement('span', { className: 'dsh-canvas-project-current-icon' }, '▣'),
+              React.createElement('span', { className: 'dsh-canvas-project-current-icon' }, benchIcon('stack')),
               React.createElement('span', { className: 'dsh-canvas-project-current-main' },
-                React.createElement('small', null, '当前项目 · 已自动保存'),
+                React.createElement('small', null, '当前项目 · ' + phaseLabel),
                 React.createElement('strong', null, basename(projectInfo.project)),
                 React.createElement('code', { title: projectInfo.project }, projectInfo.project)
               ),
             React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-open-folder', onClick: openProjectFolder }, '打开项目文件夹')
             ) : React.createElement('div', { className: 'dsh-canvas-project-current dsh-canvas-project-current-empty' }, '尚未选择项目，可新建或从文件夹导入。'),
             React.createElement('div', { className: 'dsh-canvas-project-section-title' }, '最近项目'),
+            projectList.items.length > 3 ? React.createElement('input', { className: 'dsh-canvas-project-input', type: 'search', placeholder: '搜索项目', value: projectSearch, onChange: event => setProjectSearch(event.target.value) }) : null,
             React.createElement('div', { className: 'dsh-canvas-project-list' },
               projectList.loading ? React.createElement('div', { className: 'dsh-canvas-project-empty' }, '正在查找项目…') : null,
               projectList.error ? React.createElement('div', { className: 'dsh-canvas-project-empty dsh-canvas-project-error' }, projectList.error) : null,
               !projectList.loading && !projectList.error && !projectList.items.length ? React.createElement('div', { className: 'dsh-canvas-project-empty' }, '当前目录还没有画布项目') : null,
-              projectList.items.map((item) => React.createElement('div', { key: item.path, className: 'dsh-canvas-project-card' + (projectInfo.project === item.path ? ' dsh-canvas-project-card-current' : '') },
-                React.createElement('button', { className: 'dsh-canvas-project-card-open', title: '打开“' + item.name + '”', onClick: () => { loadProject({ cwd: projectInfo.cwd, sessionId: projectInfo.sessionId, project: item.path }, true); setProjectDialog(null); } },
-                  React.createElement('span', { className: 'dsh-canvas-project-card-icon' }, '▣'),
+              projectSearch && !visibleProjects.length ? React.createElement('div', { className: 'dsh-canvas-project-empty' }, '没有匹配的项目') : null,
+              visibleProjects.map((item) => React.createElement('div', { key: item.path, className: 'dsh-canvas-project-card' + (projectInfo.project === item.path ? ' dsh-canvas-project-card-current' : '') },
+                React.createElement('button', { className: 'dsh-canvas-project-card-open', title: '打开“' + item.name + '”', onClick: () => { if (projectInfo.project !== item.path || status === 'error') loadProject({ ...projectInfo, project: item.path }, true); setProjectDialog(null); } },
+                  React.createElement('span', { className: 'dsh-canvas-project-card-icon' }, benchIcon(projectInfo.project === item.path ? 'stack' : 'folder')),
                   React.createElement('span', { className: 'dsh-canvas-project-card-main' }, React.createElement('strong', null, item.name), React.createElement('small', null, item.images + ' 张图片 · ' + item.elements + ' 个元素')),
-                  React.createElement('time', null, new Date(item.updatedAt).toLocaleString())
+                  React.createElement('time', null, new Date(item.updatedAt).toLocaleDateString())
                 ),
                 React.createElement('span', { className: 'dsh-canvas-project-card-actions' },
                   React.createElement('button', { title: '重命名项目', onClick: () => setProjectDialog({ mode: 'rename', item, value: item.name }) }, '重命名'),
@@ -2539,7 +3578,7 @@
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
               React.createElement('button', { className: 'dsh-canvas-tb', onClick: importProject }, '导入项目'),
               React.createElement('button', { className: 'dsh-canvas-tb', onClick: () => browseDir(projectInfo.cwd) }, '浏览其他文件夹'),
-              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => setProjectDialog({ mode: 'new', value: '新画布项目' }) }, '新建项目')
+              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: startProject }, '新建项目')
             )
           ) : React.createElement(React.Fragment, null,
             React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '选择项目文件夹'),
@@ -2547,12 +3586,12 @@
             React.createElement('div', { className: 'dsh-canvas-project-list' },
               projectDialog.loading ? React.createElement('div', { className: 'dsh-canvas-project-empty' }, '加载文件夹…') : null,
               projectDialog.error ? React.createElement('div', { className: 'dsh-canvas-project-empty dsh-canvas-project-error' }, projectDialog.error) : null,
-              (projectDialog.entries || []).map((item) => React.createElement('button', { key: item.path, className: 'dsh-canvas-folder-card', onClick: () => browseDir(item.path) }, React.createElement('span', null, '📁'), React.createElement('span', null, item.name), React.createElement('span', null, '›')))
+              (projectDialog.entries || []).map((item) => React.createElement('button', { key: item.path, className: 'dsh-canvas-folder-card', onClick: () => browseDir(item.path) }, React.createElement('span', null, benchIcon('folder')), React.createElement('span', null, item.name), React.createElement('span', null, '›')))
             ),
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
               React.createElement('button', { className: 'dsh-canvas-tb', onClick: openProjectList }, '返回项目列表'),
-              React.createElement('button', { className: 'dsh-canvas-tb', onClick: () => { const clean = projectDialog.path.replace(/[\\/]+$/, ''); const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')); const parent = cut > 2 ? clean.slice(0, cut) : clean.slice(0, 3); browseDir(parent || '/'); } }, '上一级'),
-              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => { loadProject({ cwd: projectInfo.cwd, project: projectDialog.path }, true); setProjectDialog(null); } }, '选择此文件夹')
+              React.createElement('button', { className: 'dsh-canvas-tb', onClick: () => { const clean = projectDialog.path.replace(/[\\/]+$/, ''); const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\')); const drive = /^[a-z]:/i.test(clean); browseDir(drive && cut <= 2 ? clean.slice(0, 2) + '\\' : cut > 0 ? clean.slice(0, cut) : '/'); } }, '上一级'),
+              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => { if (projectDialog.path !== projectInfo.project || status === 'error') loadProject({ cwd: projectInfo.cwd, project: projectDialog.path }, true); setProjectDialog(null); } }, '选择此文件夹')
             )
           )
         ) : null,
@@ -2568,20 +3607,29 @@
               React.createElement('div', null,
                 React.createElement('div', { className: 'dsh-materials-title' }, '素材库', React.createElement('span', { className: 'dsh-materials-count' }, materials.files.length + ' 项'))
               ),
-              React.createElement('button', { className: 'dsh-materials-close', title: '关闭素材库', 'aria-label': '关闭素材库', onClick: () => setMaterials(null) }, '×')
+              React.createElement('button', { className: 'dsh-materials-close', title: '关闭素材库', 'aria-label': '关闭素材库', onClick: closeMaterials }, benchIcon('close'))
             ),
             React.createElement('div', { className: 'dsh-materials-location' + (materialControlsOpen ? ' is-expanded' : '') },
               React.createElement('div', { className: 'dsh-materials-location-current', title: materials.dir || '' },
-                React.createElement('span', { className: 'dsh-materials-location-icon', 'aria-hidden': true }, '⌂'),
+                React.createElement('span', { className: 'dsh-materials-location-icon', 'aria-hidden': true }, benchIcon('folder')),
                 React.createElement('span', null,
                   React.createElement('strong', null, materials.dir ? basename(materials.dir) : '未选择目录'),
                   React.createElement('small', null, materials.dir || '选择一个独立文件夹作为素材库')
                 )
               ),
               React.createElement('button', { onClick: chooseMaterialDirectory, disabled: !!materials.busy }, '切换'),
-              React.createElement('button', { className: 'dsh-materials-location-toggle', title: materialControlsOpen ? '收起目录选项' : '展开目录选项', 'aria-expanded': materialControlsOpen ? 'true' : 'false', onClick: () => setMaterialControlsOpen((value) => !value) }, materialControlsOpen ? '⌃' : '⌄')
+              React.createElement('button', { className: 'dsh-materials-location-toggle', title: materialControlsOpen ? '收起目录选项' : '展开目录选项', 'aria-expanded': materialControlsOpen ? 'true' : 'false', onClick: () => setMaterialControlsOpen((value) => !value) }, benchIcon(materialControlsOpen ? 'up' : 'down', 14))
             ),
             materialControlsOpen || materialDropActive ? React.createElement('div', { className: 'dsh-materials-extra' },
+              E('form', { className: 'cw-folder-entry', onSubmit: event => {
+                event.preventDefault();
+                const input = event.currentTarget.elements.namedItem('directory');
+                const path = input.value.trim().replace(/^["']|["']$/g, '');
+                if (!path || materials.busy) return;
+                loadMaterialDirectory(path).then(data => { if (data && input.isConnected) input.value = ''; });
+              } },
+                E('input', { name: 'directory', placeholder: '粘贴素材文件夹路径', 'aria-label': '素材文件夹路径', autoComplete: 'off', disabled: !!materials.busy }),
+                E('button', { type: 'submit', disabled: !!materials.busy }, '载入目录')),
               materialLibrary.recent.length ? React.createElement('label', { className: 'dsh-materials-recent' },
                 React.createElement('span', null, '最近访问'),
                 React.createElement('select', { value: materials.dir || '', disabled: !!materials.busy, onChange: (event) => { if (event.target.value && event.target.value !== materials.dir) { setMaterials((prev) => prev ? { ...prev, busy: true, error: '' } : prev); loadMaterialDirectory(event.target.value).catch((err) => setMaterials((prev) => prev ? { ...prev, busy: false, error: String(err.message || err) } : prev)); } } },
@@ -2595,14 +3643,14 @@
             ) : null,
             React.createElement('div', { className: 'dsh-materials-toolbar' },
               React.createElement('label', { className: 'dsh-materials-search' },
-                React.createElement('span', null, '⌕'),
+                React.createElement('span', null, benchIcon('search',15)),
                 React.createElement('input', { value: materialQuery, placeholder: '搜索文件名', onChange: (e) => setMaterialQuery(e.target.value), autoFocus: true })
               ),
               React.createElement('div', { className: 'dsh-materials-toolbar-actions' },
                 React.createElement('button', { className: materialSelectMode ? 'is-active' : '', onClick: () => { setMaterialSelectMode((value) => !value); setMaterialSelection([]); }, title: materialSelectMode ? '退出多选' : '批量选择素材' }, materialSelectMode ? '完成' : '多选'),
-                React.createElement('button', { onClick: addSelectedToLibrary, disabled: !!materials.busy || !projectInfo.project, title: '把当前画布中选中的一张或多张图片保存到当前素材库目录' }, '＋'),
-                React.createElement('button', { onClick: refreshMaterials, disabled: !!materials.busy, title: '刷新素材' }, '↻'),
-                React.createElement('button', { onClick: openMaterialsFolder, disabled: !materials.dir, title: '打开素材目录' }, '⌁')
+                React.createElement('button', { onClick: addSelectedToLibrary, 'aria-label': '保存画布选中项', disabled: !!materials.busy || !projectInfo.project, title: '把当前画布中选中的一张或多张图片保存到当前素材库目录' }, benchIcon('plus', 16)),
+                React.createElement('button', { onClick: refreshMaterials, 'aria-label': '刷新素材', disabled: !!materials.busy, title: '刷新素材' }, benchIcon('refresh',15)),
+                React.createElement('button', { onClick: openMaterialsFolder, 'aria-label': '打开素材目录', disabled: !materials.dir, title: '打开素材目录' }, benchIcon('folder',15))
               )
             ),
             React.createElement('div', { className: 'dsh-materials-organize' },
@@ -2648,9 +3696,17 @@
                         className: 'dsh-materials-item' + (materialSelection.includes(item.name) ? ' is-selected' : '') + (tagColor ? ' is-tagged is-tag-' + tagColor.id : ''),
                         role: 'button', tabIndex: 0, draggable: true,
                         onDragStart: (event) => startMaterialDrag(event, item),
-                        onClick: () => materialSelectMode ? toggleMaterialSelection(item) : setMaterialPreview(item),
-                        onDoubleClick: () => sendMaterialToCanvas(item),
-                        onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); materialSelectMode ? toggleMaterialSelection(item) : setMaterialPreview(item); } },
+                        onClick: event => {
+                          clearTimeout(previewTimer.current);
+                          if (materialSelectMode) return toggleMaterialSelection(item);
+                          if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                            setMaterialSelectMode(true); setMaterialSelection([item.name]); return;
+                          }
+                          if (event.detail > 1) return sendMaterialToCanvas(item);
+                          previewTimer.current = setTimeout(() => setMaterialPreview(item), 205);
+                        },
+                        onPointerDown: () => clearTimeout(previewTimer.current),
+                        onKeyDown: (event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); materialSelectMode ? toggleMaterialSelection(item) : setMaterialPreview(item); } },
                         title: (materialSelectMode ? '点击勾选或取消，可连续选择多张' : '拖入画布；单击预览；双击加入画布') + '\n' + (item.width && item.height ? item.width + '×' + item.height + ' · ' : '') + Math.max(1, Math.round((item.size || 0) / 1024)) + ' KB · ' + (item.mtime ? new Date(item.mtime).toLocaleString() : '')
                       },
                         React.createElement('button', {
@@ -2659,10 +3715,13 @@
                           title: tagColor ? '当前' + tagColor.label + '色标记，点击修改' : '设置颜色标记',
                           'aria-label': '设置颜色标记 ' + item.name,
                           onClick: (event) => { event.preventDefault(); event.stopPropagation(); setMaterialTagMenu(materialTagMenu && materialTagMenu.names.length === 1 && materialTagMenu.names[0] === item.name ? null : { names: [item.name] }); }
-                        }, tagColor ? '' : '⌗'),
+                        }, tagColor ? '' : benchIcon('tag', 14)),
                         materialSelectMode
                           ? React.createElement('span', { className: 'dsh-materials-check', 'aria-hidden': true }, materialSelection.includes(item.name) ? '✓' : '')
-                          : React.createElement('button', { className: 'dsh-materials-zoom', title: '放大查看', 'aria-label': '放大查看 ' + item.name, onClick: (event) => { event.preventDefault(); event.stopPropagation(); setMaterialPreview(item); } }, '↗'),
+                          : E(React.Fragment, null,
+                            E('button', { className: 'cw-quick-add', title: '直接加入画布', 'aria-label': '加入画布 ' + item.name,
+                              onClick: event => { event.stopPropagation(); sendMaterialToCanvas(item); } }, benchIcon('plus', 16)),
+                            React.createElement('button', { className: 'dsh-materials-zoom', title: '放大查看', 'aria-label': '放大查看 ' + item.name, onClick: (event) => { event.preventDefault(); event.stopPropagation(); setMaterialPreview(item); } }, benchIcon('expand', 14))),
                         React.createElement('span', { className: 'dsh-materials-thumb' },
                           React.createElement('img', { src: '/dsh-canvas/image?path=' + encodeURIComponent(materials.dir + '/' + item.name), loading: 'lazy', alt: item.name })
                         ),
@@ -2677,6 +3736,7 @@
             materialSelectMode ? React.createElement('div', { className: 'dsh-materials-selectionbar is-visible' },
               React.createElement('div', { className: 'dsh-materials-selection-summary' },
                 React.createElement('strong', null, '已选 ' + selectedMaterials.length + ' 项'),
+                React.createElement('button', { onClick: () => setMaterialSelection(filteredMaterials.map(item => item.name)), disabled: !filteredMaterials.length }, '全选结果'),
                 React.createElement('button', { onClick: () => setMaterialSelection([]), disabled: !selectedMaterials.length }, '取消选择')
               ),
               React.createElement('div', { className: 'dsh-materials-selection-actions' },
@@ -2705,22 +3765,18 @@
             ) : null
           )
         ) : null,
-        materialPreview && materials ? React.createElement('div', { className: 'dsh-materials-preview', role: 'dialog', 'aria-modal': 'true', onClick: () => setMaterialPreview(null) },
-          React.createElement('div', { className: 'dsh-materials-preview-card', onClick: (event) => event.stopPropagation() },
-            React.createElement('img', { src: '/dsh-canvas/image?path=' + encodeURIComponent(materials.dir + '/' + materialPreview.name), alt: materialPreview.name }),
-            React.createElement('div', { className: 'dsh-materials-preview-bar' },
-              React.createElement('strong', null, materialPreview.name.replace(/\.[^.]+$/, '')),
-              React.createElement('span', { className: 'dsh-materials-preview-info' },
-                (materialPreview.width && materialPreview.height ? materialPreview.width + '×' + materialPreview.height + ' · ' : '')
-                + Math.max(1, Math.round((materialPreview.size || 0) / 1024)) + ' KB'
-                + (materialPreview.mtime ? ' · ' + new Date(materialPreview.mtime).toLocaleString() : '')
-              ),
-              React.createElement('button', { onClick: () => { sendMaterialToCanvas(materialPreview); setMaterialPreview(null); } }, '加入画布'),
-              React.createElement('button', { onClick: () => setMaterialPreview(null) }, '关闭')
-            )
-          )
-        ) : null,
-        automationOpen ? React.createElement(CanvasAutomationPanel, { project: projectInfo, onClose: () => setAutomationOpen(false) }) : null,
+        materialPreview && materials ? E(MaterialViewer, { item: materialPreview, items: filteredMaterials, dir: materials.dir,
+          onClose: () => setMaterialPreview(null), onChange: setMaterialPreview, onInsert: sendMaterialToCanvas }) : null,
+        automationOpen ? E(CanvasAutomationPanel, { project: projectInfo, selectedIds: batchSelection, selectedCount: batchSelection.length, initialOperation,
+          onSubmitted: job => {
+            if (projectRef.current.project !== projectInfo.project || projectRef.current.sessionId !== projectInfo.sessionId) return;
+            if (job?.total < batchSelection.length) setFeedback('⚠ 已提交 ' + job.total + ' 张，另有 ' + (batchSelection.length - job.total) + ' 张不支持此操作，请查看任务明细');
+            setAutomationOpen(false);
+            setBatchHidden('');
+            liveBatch.current?.wake(0);
+          },
+          onClose: () => setAutomationOpen(false)
+        }) : null,
         layeredImage && layeredImage.project.project === projectRef.current.project && layeredImage.project.cwd === projectRef.current.cwd ? React.createElement(LayeredImagePanel, {
           key: layeredImage.key,
           data: layeredImage.data,
@@ -2748,7 +3804,85 @@
           onSelectionsChange: updateTextRebuildSelections,
           onExport: exportTextRebuild
         }) : null,
-        React.createElement('div', { className: 'dsh-canvas-frame-wrap' }, iframe)
+        chatAllowed && !chatVisible ? E('button', {
+          type: 'button', className: 'cw-chat-resume', 'aria-label': '展开画布对话',
+          onClick: () => { setChatMode('compose'); focusCanvasComposer(); }
+        }, benchIcon('chat'), clipTarget ? clipTarget.label + (clipTarget.version ? ' '+clipTarget.version : '') :
+          videoMode ? '视频对话' : '画布对话', benchIcon('up', 14)) : null,
+        comparing && !videoMode && imageReady ? E(MaterialViewer,{...comparing,key:comparing.items[0]?.id,compare:true,
+          onChange:item=>setComparing({...comparing,item}),onClose:()=>setComparing(null)}) : null,
+        E('div', { className: 'dsh-canvas-frame-wrap',style:{'--rail':railWidth+'px'} }, imageRail,
+          E('div',{className:'cw-image-stage',style:{left:imageReady && !editorVisible ? railWidth : 0}},iframe,
+            imageReady ? E(ImageStrip, {
+              key: projectInfo.project, bridge: imageStrip, snapshot: latestSnapshot, token: canvasLoadToken, panelWidth:panelWidth-railWidth, post,
+              hidden: videoMode || !on || editorVisible || !!(materials || automationOpen || projectDialog || imageSettings || textRebuild || (layeredImage && !layeredImage.hidden))
+            }) : null),
+          !videoMode && batchStatus && batchStatus.key !== batchHidden && !materials && !automationOpen && !editorVisible && !projectDialog && !imageSettings && !modelDialog && !textRebuild && (!layeredImage || layeredImage.hidden) ?
+            E('div', { className: 'cw-live', role: 'status' },
+              E('button', { onClick: () => { setInitialOperation(''); setAutomationOpen(true); }, title: '打开批处理任务' },
+                benchIcon('tasks', 16), batchStatus.done ? batchStatus.done + ' 个结果已加入画布' :
+                  [batchStatus.running && batchStatus.running + ' 项处理中', batchStatus.count && batchStatus.count + ' 项已加入',
+                    batchStatus.review && batchStatus.review + ' 项需查看'].filter(Boolean).join(' · ') || '正在加入画布'),
+              E('button', { title: '查看全部结果', 'aria-label': '查看全部结果', onClick: () => post({ type: 'fit-artboard', token: canvasLoadToken.current }) }, benchIcon('fit', 16)),
+              E('button', { title: '收起任务提示', 'aria-label': '收起任务提示', onClick: () => setBatchHidden(batchStatus.key) }, benchIcon('close', 15))) : null,
+          projectDialog ? E('div', { className: 'cw-scrim', onClick: () => { if (!projectDialog.busy) setProjectDialog(null); } }) : null,
+          videoOpened && projectInfo.project && status === 'ready' && !sceneBusy ? E(VideoWorkspace, {
+            key: 'film-' + projectInfo.project, controlRef:graphControl, context: projectInfo, snapshot: latestSnapshot, setVideoTarget,
+            dim: videoDim, toggleDim: toggleVideoDim,
+            active: videoMode && on, bridge: videoBridge, selected: batchSelection, back: payload=>switchWorkspace(false,payload), saveScene: flushSave,
+            transfer:transfer?.token===canvasLoadToken.current ? transfer : null,consumeTransfer:setTransfer,
+            importFrame: async ({dataURL, name, frame}, signal) => {
+              const binding = canvasLoadToken.current;
+              const requestId = graphId();
+              const check = () => {
+                signal.throwIfAborted();
+                if (binding !== canvasLoadToken.current || projectInfo.project !== projectRef.current.project || switchingProject.current)
+                  throw new Error('项目已切换，已停止导入');
+              };
+              check();
+              if (frame) {
+                const scene=latestSnapshot.current;
+                const match=imagesInReadingOrder(scene?.elements || []).find(el=>{
+                  const saved=el.customData?.dshVideoFrame;
+                  return saved?.id===frame.id && saved.file===frame.file && saved.time===frame.time &&
+                    scene.files?.[el.fileId]?.dataURL===dataURL;
+                });
+                if (match) return match.id;
+              }
+              post({ type: 'add-image', explicit: true, url: dataURL, name, sourceElementId:frame?.origin,
+                customData: { dshVideoRequest: requestId, ...(frame ? {dshVideoFrame:frame} : {}) } });
+              const start = Date.now();
+              while (Date.now() - start < 20000) {
+                await new Promise(resolve => setTimeout(resolve, 110));
+                check();
+                const item = latestSnapshot.current?.elements?.find(el => !el.isDeleted && el.customData?.dshVideoRequest === requestId);
+                if (!item) continue;
+                await flushSave();
+                check();
+                videoBridge.current?.(latestSnapshot.current);
+                return item.id;
+              }
+              throw new Error('图片未及时加入，请在图文画布核对素材');
+            }
+          }) : null,
+          !projectInfo.project && !sceneBusy ? E('section', { className: 'cw-welcome' },
+            E('div', { className: 'cw-paper', 'aria-hidden': true },
+              E('i'), E('i'), E('i', null, benchIcon('assets', 32))),
+            E('h2', null, videoMode ? '视频工作台' : '设计工作台'),
+            E('p', null, videoMode ? '打开项目，连接图片、视频和提示词，生成分镜。' : '打开项目，拖入图片或直接从 Ps、Ai 取图。'),
+            E('div', { className: 'cw-start' },
+              E('button', { onClick: startProject, className: 'cw-primary' }, benchIcon('plus'), '新建项目'),
+              E('button', { onClick: openProjectList }, benchIcon('folder'), '打开项目')),
+            projectList.items.length > 0 && E('div', { className: 'cw-recent' },
+              E('h3', null, '最近项目'),
+              projectList.items.slice(0, 3).map(item => E('button', { key: item.path, title: item.path,
+                onClick: () => loadProject({ ...projectInfo, project: item.path }, true) },
+                benchIcon('folder'), E('strong', null, item.name), E('small', null, item.images + ' 张图片'), benchIcon('right', 14))))
+          ) : null,
+          sceneBusy || status === 'error' ? E('div', { className: 'cw-loading', role: 'status' },
+            status === 'error' ? E('button', { className: 'dsh-canvas-tb', onClick: openProjectList }, '恢复失败，重新打开项目') : '正在恢复画布…'
+          ) : null
+        )
       );
     }
 

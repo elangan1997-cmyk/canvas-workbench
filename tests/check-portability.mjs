@@ -64,7 +64,7 @@ if (!client.includes('latestSnapshot.current = {')) throw new Error('client rena
 if (!client.includes('reconcileFinalImages')) throw new Error('client lacks stable final-image reconciliation');
 if (!chatImageRouter.includes('<canvas_image_output producer="imagegen">final</canvas_image_output>')) throw new Error('imagegen result lacks final-output provenance marker');
 if (!client.includes("item.producer === 'imagegen'")) throw new Error('chat image output is not restricted to imagegen final outputs');
-if (!client.includes('canvasAutoAddEnabled() && activeCanvasProjectPath')) throw new Error('auto-added chat images still duplicate in turn tail');
+if (!client.includes('const autoAddWillCarry = canvasAutoAddEnabled() && !!activeProjectRoot && visibleImages.every(autoAddCanCarry)')) throw new Error('auto-added chat images still duplicate in turn tail');
 if (!client.includes('/[*\\[\\]{}]/.test(candidate.split(/[?#]/, 1)[0])')) throw new Error('client does not reject image glob placeholders');
 for (const marker of ['materialSelection', 'filteredMaterials', 'attachSelectedMaterialsToChat', 'deleteSelectedMaterials', '搜索文件名', '已选 ']) {
   if (!client.includes(marker)) throw new Error(`material library interaction missing: ${marker}`);
@@ -109,7 +109,10 @@ const srcdocTail = clientImages.slice(srcdocStart).match(/`;\n\s*\/\/ Excalidraw
 const srcdocEnd = srcdocTail ? srcdocStart + srcdocTail.index : -1;
 if (srcdocStart < 0 || srcdocEnd < 0) throw new Error('unable to locate Excalidraw srcdoc');
 const srcdocLiteral = clientImages.slice(srcdocStart + srcdocPrefix.length, srcdocEnd + 1);
-const srcdoc = Function('"use strict"; return ' + srcdocLiteral)();
+// Include the same isolated progress renderer used by the iframe and video graph.
+const sharedStart = clientImages.lastIndexOf('const WORKBENCH_PENDING_STYLE = ', srcdocStart);
+const shared = sharedStart >= 0 ? clientImages.slice(sharedStart, srcdocStart) : '';
+const srcdoc = Function('"use strict";\n' + shared + '\nreturn ' + srcdocLiteral)();
 for (const match of srcdoc.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)) {
   if (match[1].trim()) Function(match[1]);
 }

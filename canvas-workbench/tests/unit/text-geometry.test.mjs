@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { refineTextGeometry } from '../../src/host/services/text-geometry.js';
+import { mergeTextCandidates } from '../../src/host/services/text-coverage.js';
 
 test('matches model rows to measured table lines without merging their text or columns', () => {
   const blocks = [
@@ -41,4 +42,26 @@ test('excludes packaging outside selection, rotated text and unmatched OCR conte
 test('short badge OCR fragments cannot shrink a complete model number',()=>{
  const block={text:'02',x:53,y:1214,width:49,height:35};
  assert.deepEqual(refineTextGeometry([block],[{text:'02',x:88,y:1238,width:21,height:16}],[],{minLength:2}).blocks,[block]);
+});
+
+test('上下偏移的同一免责声明会被吸附到同一条本地 OCR 行并合并',()=>{
+ const text='效果示意；实际表现受缸体、鱼只密度、过滤系统与维护影响';
+ const a={text,x:28,y:1565,width:862,height:42,confidence:90};
+ const b={text,x:36,y:1640,width:847,height:29,confidence:97.9};
+ const line={text,x:36,y:1604,width:847,height:42};
+ const refined=refineTextGeometry([a,b],[line]);
+ assert.equal(refined.blocks[0].y,1602);
+ assert.equal(mergeTextCandidates(refined.blocks).length,1);
+});
+
+test('模型把同一行复制到近百像素外时仍吸附到真实本地 OCR 行',()=>{
+ const text='同一缸水，同一机位';
+ const falseBox={text,x:271,y:1471,width:375,height:46};
+ const line={text,x:266,y:1561,width:386,height:43};
+ const refined=refineTextGeometry([falseBox],[line]);
+ assert.equal(refined.refinedCount,1);
+ assert.equal(refined.blocks[0].y,1559);
+ const disclaimer={text:'效果示意；实际表现受缸体、鱼只密度、过滤系统与维护影响',x:28,y:1558,width:861,height:35};
+ const disclaimerLine={text:disclaimer.text,x:36,y:1640,width:847,height:29};
+ assert.equal(refineTextGeometry([disclaimer],[disclaimerLine]).blocks[0].y,1638);
 });

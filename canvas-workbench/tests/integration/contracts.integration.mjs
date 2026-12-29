@@ -1,9 +1,10 @@
 // 新增端点集成测试：/dsh-canvas/assets、/capabilities、/python-tools（v1.8 加法接口）。
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { PYTHON_TOOLS } from '../../src/host/adapters/python.adapter.js';
 import { startHost } from './host-harness.mjs';
 import { makeSampleProject } from '../fixtures/make-sample-project.mjs';
 
@@ -38,8 +39,12 @@ try {
   assert.equal(caps.body.data.features.length, 12);
 
   const tools = await getJson('/dsh-canvas/python-tools');
-  assert.equal(tools.body.data.tools.length, 13);
-  assert.ok(tools.body.data.tools.every((t) => t.path.endsWith(t.script.replace('scripts/', 'scripts/'))));
+  assert.equal(tools.status, 200);
+  const runtimeRoot = await realpath(host.stageDir);
+  assert.deepEqual(
+    tools.body.data.tools.map(({ id, script, path }) => ({ id, script, path })).sort((a,b) => a.id.localeCompare(b.id)),
+    PYTHON_TOOLS.map(({ id, script }) => ({ id, script, path: join(runtimeRoot, script) })).sort((a,b) => a.id.localeCompare(b.id))
+  );
   // resolve-image：按文件名在项目/工作区找回
   const rq = (name) => getJson('/dsh-canvas/resolve-image?name=' + encodeURIComponent(name) + '&cwd=' + encodeURIComponent(root) + '&project=' + encodeURIComponent(fixture.dir));
   const exact = await rq('a-small-red.png');

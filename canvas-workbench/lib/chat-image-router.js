@@ -3,8 +3,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { generateChatImage } from './image-engine.js';
-import { readImageEngineSettings, normalizeImageCount } from '../src/host/services/image-engine-settings.js';
+import { generateChatImage, requestedChatImageSize } from '../src/providers/image-engine.js';
+import { readImageEngineSettings, normalizeImageCount, IMAGE_COUNT_VALUES } from '../src/host/services/image-engine-settings.js';
 import { beginChatGeneration, endChatGeneration, noteChatGenerationCompleted } from '../src/host/services/chat-generation.js';
 
 /** 会话 v4 的生产者归属标识(dsh-codex 同款 Object.freeze 模式)。 */
@@ -23,13 +23,15 @@ function generatedName(now = new Date()) {
   return `聊天生成-${now.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[:]/g, '-')}.png`;
 }
 
-async function uniqueOutputPath(directory, requested) {
+async function saveOutput(directory, requested, bytes) {
   const wanted = safeBaseName(requested || generatedName()) + '.png';
   const suffix = extname(wanted) || '.png';
   const base = wanted.slice(0, -suffix.length);
   for (let index = 1; index <= 1000; index += 1) {
     const target = join(directory, index === 1 ? wanted : `${base}-${index}${suffix}`);
-    try { await stat(target); } catch { return target; }
+    // 同时完成的批次可能同名，独占创建成功才拥有该文件。
+    try { await writeFile(target, bytes, { flag: 'wx' }); return target; }
+    catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
   throw new Error('无法为聊天生成图片分配文件名');
 }
@@ -176,7 +178,8 @@ function parseArgs(raw = {}) {
   if (paths.length > MAX_REFERENCE_IMAGES) throw new Error(`最多支持 ${MAX_REFERENCE_IMAGES} 张参考图片`);
   if (count && (!Number.isInteger(count) || count < 1 || count > MAX_REFERENCE_IMAGES)) throw new Error(`最近图片数量必须为 1-${MAX_REFERENCE_IMAGES}`);
   if (paths.length && count) throw new Error('referenced_image_paths 与 num_last_images_to_include 不能同时使用');
-  return { prompt, paths, count, outputPath: raw.output_path ? String(raw.output_path) : '' };
+  if (raw.image_count !== undefined && !IMAGE_COUNT_VALUES.has(raw.image_count)) throw new Error('单次出图数量必须为 1、2、4、5 或 8');
+  return { prompt, paths, count, imageCount: raw.image_count, outputPath: raw.output_path ? String(raw.output_path) : '' };
 }
 
 function contentOf(value) {
@@ -193,9 +196,10 @@ function contentOf(value) {
 function routedTool(ctx, original, getChatContext) {
   return defineTool({
     name: TOOL_NAME,
-    description: '聊天内生图/改图的唯一推荐入口：使用当前画布「图像引擎设置」生成或编辑图片，自动落盘归档。输入框比例优先；自动比例时必须在 prompt 保留用户明确要求的比例或尺寸。不要改用外部生图脚本。设计模式开启时结果自动上画布。',
+    description: '聊天内生图/改图的唯一推荐入口：使用当前画布「图像引擎设置」生成或编辑图片，自动落盘归档。输入框比例优先；自动比例时必须在 prompt 保留用户明确要求的比例或尺寸。不要改用外部生图脚本。开启自动加入时，图片完成后逐张上画布。数量只按用户明确要求覆盖，不要把已由本工具批量执行的请求再次循环。',
     parameters: {
       prompt: { type: 'string', required: true, description: '完整的图片生成或编辑要求，保留用户明确要求的画幅比例或像素尺寸；不要自行更改。' },
+      image_count: { type: 'integer', enum: [...IMAGE_COUNT_VALUES], description: '可选，本次输出张数。仅在用户明确要求数量时传入，未指定时省略并沿用输入框设置。相同提示要 5 张只调用一次并传 5。用户明确要 5 个不同提示各 1 张时，分 5 次调用且每次传 1，避免生成 5×5 张。参考图数量与输出数量无关。' },
       referenced_image_paths: { type: 'array', items: { type: 'string' }, description: '最多五张本地参考图片路径。' },
       num_last_images_to_include: { type: 'integer', description: '使用最近 1-5 张聊天图片。' },
       output_path: { type: 'string', description: '可选文件名；设计模式下始终归档到当前画布项目目录。' },
@@ -231,6 +235,7 @@ function routedTool(ctx, original, getChatContext) {
           // 多图时 execute 会写入 imageCount 供 presentResult 显示「已生成 N 张图片」，
           // 必须在 schema 里声明，否则 additionalProperties:false 会触发非致命校验告警。
           imageCount: { type: 'integer' },
+          partial: { type: 'boolean' },
         },
       },
       render: (_args, value) => contentOf(value),
@@ -238,88 +243,78 @@ function routedTool(ctx, original, getChatContext) {
     isConcurrencySafe: () => true,
     async execute(rawArgs, exec) {
       const sessionId = String(exec.agent && exec.agent.session && exec.agent.session.id || '');
-      const current = getChatContext(sessionId);
-      if (!current || !current.designMode) {
+      const current = { ...getChatContext(sessionId) };
+      if (!current.designMode) {
         if (!original || typeof original.execute !== 'function') throw new Error('DSH 原生 imagegen 工具尚未就绪');
-        return original.execute(rawArgs, exec);
+        if (rawArgs?.image_count === undefined) return original.execute(rawArgs, exec);
+        const { image_count, ...nativeArgs } = rawArgs;
+        return original.execute(nativeArgs, exec);
       }
-      // 未绑定项目时不再抛「请先在右侧画布选择或新建项目」：那个报错会把
-      // agent 逼向 pixel-image2 之类的旁路技能，图片完全脱离画布管线。
-      // 现在生成与聊天推送照常，仅跳过归档并在结果里提示绑定。
       const args = parseArgs(rawArgs);
       const images = args.paths.length ? await workspaceImages(ctx, exec, args.paths) : args.count ? await recentImages(ctx, exec, args.count) : [];
-      // 生成数量(两个引擎都支持:API 走 n 参数,dsh-codex 并行多请求):
-      // begin/end 计数与产出张数一致,画布端占位与补位逻辑无需感知差异。
-      const engineSettings = await readImageEngineSettings();
-      const requestedCount = normalizeImageCount(engineSettings.imageCount);
-      for (let i = 0; i < requestedCount; i += 1) beginChatGeneration();
-      let generated;
-      try {
-        const userMessages = typeof exec.agent?.session?.deriveMessages === 'function' ? exec.agent.session.deriveMessages() : [];
-        generated = await generateChatImage({ ctx, images, prompt: args.prompt, userMessages, signal: exec.signal });
-      } finally {
-        for (let i = 0; i < requestedCount; i += 1) endChatGeneration();
-      }
-      const outputs = Array.isArray(generated.images) && generated.images.length ? generated.images : [generated.bytes];
-      // 归档基础目录三级回退：绑定画布项目 → 项目内 DSH聊天生成图片；未绑定但有
-      // 聊天工作目录 → 工作目录下的 DSH聊天生成图片；两者都没有 → 插件数据目录。
-      // 生成图必须始终有落盘路径：没有它，聊天图片卡片拿不到 sourcePath，
-      // 缩略图就只能依赖 DSH 原生附件解析，解析一失败整卡“加载图片失败”。
-      // 会话层文件夹名 = 会话标题（UI 改名后在下一次生成/消息时同步改名）。
-      let archiveNotice = '';
-      if (!current.project && current.cwd) {
-        archiveNotice = '当前聊天未绑定画布项目：图片已归档到聊天工作目录的 DSH聊天生成图片 文件夹。在右侧画布选择或新建项目后，后续生成会归档到项目内。';
-      } else if (!current.project && !current.cwd) {
-        archiveNotice = '当前聊天没有可用工作目录：图片已归档到插件数据目录的 未归档生成图 文件夹。';
-      }
-      // 归档再按 会话标题 → 日期 → 5小时时段 分层（0-5/5-10/10-15/15-20/20-24），
-      // 避免一个项目的生成图全部平铺在一个目录里难以查找。
-      const sessionFolder = await sessionArchiveFolder(sessionId, exec.agent && exec.agent.session, current);
-      const now = new Date();
-      const day = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-      const blockStart = Math.floor(now.getHours() / 5) * 5;
-      const block = String(blockStart).padStart(2, '0') + '-' + String(Math.min(blockStart + 5, 24)).padStart(2, '0');
-      const archiveDirectory = join(sessionFolder, day, block);
-      let value = null;
-      for (let index = 0; index < outputs.length; index += 1) {
-        const bytes = outputs[index];
-        const ref = await ctx.attachments.saveImage({ data: bytes, mediaType: 'image/png', name: 'generated.png' });
+      // 全批使用同一份引擎、比例和数量快照，单次覆盖不会写回用户设置。
+      const settings = await readImageEngineSettings();
+      const requestedCount = args.imageCount ?? normalizeImageCount(settings.imageCount);
+      const userMessages = typeof exec.agent?.session?.deriveMessages === 'function' ? exec.agent.session.deriveMessages() : [];
+      const imageSize = requestedChatImageSize(settings, args.prompt, userMessages);
+      const batchId = beginChatGeneration({ sessionId, project: current.project, imageSize }, requestedCount);
+      let value = null, count = 0, archiveDirectory = '', writeFailures = 0;
+      const onImage = async (bytes, index) => {
+        let path = '', writeError = '';
+        try {
+          if (!archiveDirectory) {
+            const sessionFolder = await sessionArchiveFolder(sessionId, exec.agent?.session, current);
+            const now = new Date();
+            const day = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+            const blockStart = Math.floor(now.getHours() / 5) * 5;
+            const block = String(blockStart).padStart(2, '0') + '-' + String(Math.min(blockStart + 5, 24)).padStart(2, '0');
+            archiveDirectory = join(sessionFolder, day, block);
+          }
+          await mkdir(archiveDirectory, { recursive: true });
+          path = await saveOutput(archiveDirectory, args.outputPath ? basename(args.outputPath) : generatedName(), bytes);
+        } catch (err) {
+          writeError = String(err?.message || err);
+          writeFailures++;
+        }
+        // 文件已可读才通知画布。附件服务若失败，已写盘的图片仍能被轮询到。
+        noteChatGenerationCompleted(path, batchId);
+        const name = path ? basename(path) : 'generated.png';
+        const ref = await ctx.attachments.saveImage({ data: bytes, mediaType: 'image/png', name });
         const item = {
           prompt: args.prompt,
-          image: { attachmentId: ref.attachmentId, mediaType: 'image/png', bytes: ref.bytes, width: ref.width, height: ref.height, name: 'generated.png' },
+          image: { attachmentId: ref.attachmentId, mediaType: 'image/png', bytes: ref.bytes, width: ref.width, height: ref.height, name },
         };
-        try {
-          await mkdir(archiveDirectory, { recursive: true });
-          const requested = args.outputPath ? basename(args.outputPath) : generatedName();
-          const outputPath = await uniqueOutputPath(archiveDirectory, requested);
-          await writeFile(outputPath, bytes, { flag: 'wx' });
-          item.image.name = basename(outputPath);
-          item.file = { path: outputPath, operation: 'create' };
-          noteChatGenerationCompleted(outputPath);
-          if (archiveNotice) item.notice = archiveNotice;
-        } catch (err) {
-          item.writeError = String((err && err.message) || err);
-          if (archiveNotice) item.notice = archiveNotice;
-        }
-        // exec.parent 只在嵌套子调用（code-dispatch）时存在；聊天顶层 imagegen
-        // 必须走 deferContext 把生成图作为上下文消息推入对话，否则工具结果被
-        // compaction 清理后聊天里就看不到图了。deferContext 在 exec 上恒存在。
-        // 多张时逐张推送,聊天里每张一张卡,与单张行为一致。
-        if (typeof exec.deferContext === 'function') {
-          // 会话格式 v4 要求 producer-owned source kind:{kind:'plugin',plugin:…} 旧包装会被
-          // v3→v4 校验整轮拒收(format v4 message requires a producer-owned source kind)。
-          // plugin:canvas-workbench 与迁移器对旧会话的改写结果一致,新旧会话形态统一。
-          exec.deferContext(createUserMessage({ content: contentOf(item), source: CANVAS_MESSAGE_SOURCE }));
-        }
+        if (path) {
+          item.file = { path, operation: 'create' };
+          if (!current.project) item.notice = current.cwd ? '尚未绑定画布项目，已保存到工作目录的 DSH聊天生成图片 文件夹。' : '未设置工作目录，已保存到插件的未归档生成图文件夹。';
+        } else item.writeError = writeError;
         value = item;
+        count = index;
+        // DSH v4 需要 producer-owned source，顶层调用也要逐张写入会话。
+        if (typeof exec.deferContext === 'function') {
+          await exec.deferContext(createUserMessage({ content: contentOf(item), source: CANVAS_MESSAGE_SOURCE }));
+        }
+      };
+      try {
+        await generateChatImage({ ctx, images, prompt: args.prompt, userMessages, signal: exec.signal,
+          settingsOverride: { ...settings, imageCount: requestedCount }, onImage });
+      } catch (error) {
+        // 首张请求失败维持原错误语义。用户主动取消不能伪装成工具成功。
+        if (!value || exec.signal?.aborted) throw error;
+        value.partial = true;
+        value.notice = '本批处理未全部完成，已保留 ' + count + '/' + requestedCount + ' 张。请先核对已有结果，勿整批重复请求。';
+      } finally {
+        endChatGeneration(batchId);
       }
-      if (outputs.length > 1 && value) value.imageCount = outputs.length;
+      if (requestedCount > 1) value.imageCount = count;
+      if (writeFailures && requestedCount > 1) value.notice = [value.notice, writeFailures + ' 张归档失败，请从聊天附件保存。'].filter(Boolean).join(' ');
       return value;
     },
     presentCall: () => ({ card: 'generic', title: '使用画布引擎生成图片', kind: 'execute' }),
     presentResult: (_args, result) => ({
       card: 'generic',
-      title: result.imageCount > 1 ? `已生成 ${result.imageCount} 张图片`
+      title: result.partial ? '本批未全部完成，已保留 ' + (result.imageCount || 1) + ' 张图片'
+        : result.imageCount > 1 ? '已生成 ' + result.imageCount + ' 张图片' + (result.notice?.includes('归档失败') ? '，部分归档失败' : '')
         : result.file && !result.notice ? '图片已生成并归档到画布项目'
         : result.file ? '图片已生成（归档到聊天工作目录）'
         : result.writeError ? '图片已生成，但归档失败'

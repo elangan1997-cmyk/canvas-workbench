@@ -19,6 +19,40 @@
 - [ ] `install-windows.cmd -CheckOnly`：副本一致 / profile 注入 / DSH HTTP 三项检查通过
 - [ ] 替换旧副本前，`.dsh\canvas-suite\plugin-backups\<时间戳>\` 里有备份
 
+## 可选视频组件与配音
+
+用仓库根目录的 `install-windows.cmd -CheckOnly` 检查文件。视频组件默认放在 `%USERPROFILE%\.dsh\canvas-workbench`。若设置了 `DSH_HOME`，则使用 `%DSH_HOME%\canvas-workbench`。安装器只检查这些组件的路径和包清单，不启动渲染器。缺少可选组件不影响基础画布安装。
+
+将支持 libx264 的 `ffmpeg.exe` 和 `ffprobe.exe` 放入上述目录的 `bin` 子目录或加入系统 `PATH`。查找 FFmpeg 时优先使用 `PATH`，查找 FFprobe 时优先使用 FFmpeg 所在目录。调整环境变量后请重新启动 DSH。
+
+使用 Remotion 时，在上述工作台目录保存 UTF-8 格式的 `remotion-runtime.json`。将示例中的路径换成本机实际路径，JSON 中每个反斜杠写两次。
+
+```json
+{
+  "node": "C:\\Program Files\\nodejs\\node.exe",
+  "browser": "D:\\视频工具\\chrome-headless-shell-win64\\chrome-headless-shell.exe",
+  "modules": "D:\\视频工具\\Remotion 项目\\node_modules"
+}
+```
+
+`modules` 目录应包含 `react`、`react-dom`、`remotion`、`@remotion/bundler` 和 `@remotion/renderer`。三个 Remotion 包使用同一版本。更多说明见[本地视频模型](docs/LOCAL-VIDEO-MODEL.md)。
+
+- [ ] 在测试账户中分别检查未配置、配置不完整和配置完整三种情况。缺少 FFprobe、浏览器或 `react-dom` 时能定位缺项，其他安装检查正常时退出码为 0。
+- [ ] 分别从 `PATH` 和工作台 `bin` 读取工具。在含中文和空格的临时项目中导入两个视频，确认两者都能播放、读取时长并提取画面。
+- [ ] 在视频节点选择模型、分辨率和时长，保存后重开项目，确认参数保留。使用视频 API 时取消发送，确认没有创建远程任务。
+- [ ] 在分栏和全屏下分别切换深浅色。展开聊天记录，核对节点编号、输入框和弹窗对比度。在版本页点「定位到画布」，检查选中视频的标题和版本按钮是否可见。
+- [ ] 在安装了 Windows SAPI 中文语音的电脑上，选择「本机配音」，用同一句中文试听两种语速，确认能听出速度变化。无可用中文音色时应有提示，不应自动使用付费 API。
+- [ ] 同时选中两个视频，要求 Agent 用 Remotion 合成一条带配音、转场和字幕的成片。换音色或语速再生成一版，核对每句字幕与旁白起始时间、导出的 SRT 和画布连线，确认能切回第一版。
+
+## 视频删除与还原
+
+仅在临时项目副本中测试，保留项目外的原始素材。
+
+- [ ] 按回车不会直接删除视频。选中一个版本，选择「仅从画布移除」，确认该版连线消失、磁盘文件保留，撤销后版本和连线恢复。
+- [ ] 选择「删除视频文件」后先取消，确认文件和连线不变。再次操作并确认「移入回收站」，仅该版 MP4 和同名剪辑字幕移入当前项目的视频回收站，其他版本仍能播放。
+- [ ] 重开项目，从左侧「回收站」还原该版，核对版本号、入边、视频及字幕。同名文件已存在时，应保留现有文件和回收记录。
+- [ ] 单独导入的视频删除后空节点保留，项目外原片不变。若视频被其他节点或合片引用，界面应说明原因并阻止删除文件。
+
 ## 基础画布
 
 - [ ] 新建项目无需手输路径

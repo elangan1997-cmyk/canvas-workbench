@@ -2,11 +2,15 @@
 
 **简体中文** | [English summary](#english-summary) · 完整文档见 [GitHub README](https://github.com/elangan1997-cmyk/canvas-workbench)
 
-> A local-first AI image workstation inside DeepSeek Harness — zero subscription, bring your own API: generate, edit, and deliver from your own machine, with layer-level Photoshop/Illustrator round-trip as the premium edge.
+把产品图放进 DeepSeek Harness，选中它，再告诉 Agent 要做哪几款海报。成稿会逐张回到画布，可以边看边选。需要继续修图时，把选区送到 Photoshop 或 Illustrator。做短片时，把选中的图送到视频画布，接上提示词、分镜和输出节点。
 
-**开自己的 API 生图,不交订阅费**——在 DSH 里完成「生成 → 编辑 → 交付」整条链路:聊天生图**自动上画布**、画布排版、修图擦除、可编辑 PSD/AI 交付,文件全程在你自己的磁盘上。可视为**零订阅的本地 AI 设计工作台**:核心链路对齐,成本是你自己的 API 用量;再叠加两个云端产品给不了的溢价点——**PS/AI 图层级双向联动**与**可编辑文件交付**。
+**GitHub 版 [v1.9.64](https://github.com/elangan1997-cmyk/canvas-workbench/tree/v1.9.64)**　[版本记录](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/CHANGELOG.md) · [视频画布操作](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/canvas-workbench/src/client/features/video-generation/README.md) · [模型与本机渲染](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/docs/LOCAL-VIDEO-MODEL.md)
 
-**最新版本 [`v1.9.62`](https://www.npmjs.com/package/canvas-workbench/v/1.9.61)（自动比例识别、图片拆层、可编辑 PSD/AI/SVG、聊天画布 API 与后台批处理）**。近期看点:市场/npm **安装即全功能**(依赖自动装齐)+「检查更新」一键自升级;新版桌面原生缩略图带与文件卡片菜单均可**「加入画布」**,**任何渠道**产出的图(含换渠道重试成功)自动上画布;画布**复制即原图字节**;失败占位卡自动清除、判重字节级确认。
+要试这一版，请从上面的标签获取源码。市场和 [npm](https://www.npmjs.com/package/canvas-workbench) 按各自的发布版本安装。插件不收订阅费，外部服务按所选模型和账户计费。连接远程模型之前，请确认允许发送相应的素材。
+
+- **一张参考图，多版提案**　让 Agent 每次都引用原图，用选区限定要处理的素材。画布支持批量导入 PSD 预览，展开对话时保留当前视图。
+- **改稿和交付**　识别文字后核对内容与位置，再导出 PSD、AI 或 SVG。图层、抠图和背景恢复取决于原图。与 Adobe 应用往返需要本机安装对应软件。
+- **从图到视频**　连线、切换版本、传送素材。运镜和拼接使用本机工具，生成视频与配音需单独配置模型。把密钥填在本机设置里，不要发到聊天中。
 
 ### 你可能在找它(Looking for one of these?)
 

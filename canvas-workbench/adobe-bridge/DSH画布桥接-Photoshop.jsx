@@ -361,7 +361,7 @@
           for (j = 0; j < m.files.length; j++) {
             var f = new File(B.child(jobs[i].file.parent, m.files[j].file));
             if (!f.exists) throw new Error('文件不存在：' + m.files[j].file);
-            var origin = m.origin;
+            var origin = m.files[j].origin === undefined ? m.origin : m.files[j].origin;
             var label = origin && origin.layer && origin.layer.name ? origin.layer.name : B.baseName(m.files[j].name || m.files[j].file);
             var kind = String(m.files[j].kind || B.extOf(m.files[j].file)).toLowerCase();
             if (mode === 'open') {

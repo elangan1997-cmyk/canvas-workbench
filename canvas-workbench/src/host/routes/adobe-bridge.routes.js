@@ -47,6 +47,8 @@ export function register(router, h) {
       const body = JSON.parse(await readBody(req) || '{}');
       const projectDir = requireProject(body.cwd, body.project);
       const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+      const singleJob = body.singleJob === true;
+      if (singleJob) await adobeBridge.activate({ projectDir, projectName: basename(projectDir), sessionId: body.sessionId });
       const resolved = [];
       for (const item of items) {
         if (!item) continue;
@@ -61,13 +63,20 @@ export function register(router, h) {
       if (body.auto !== false) {
         remote.attempted = true;
         try {
-          const placed = await adobeBridge.placePending(body.app, body.mode === 'open' ? 'open' : 'place');
+          const placed = await adobeBridge.placePending(body.app, body.mode === 'open' ? 'open' : 'place', singleJob ? result.jobId : undefined);
           remote.running = placed.running;
           remote.placed = placed.placed;
         } catch (err) {
           remote.running = true;
           remote.error = String((err && err.message) || err);
         }
+      }
+      if (singleJob && !remote.placed) {
+        // A CEP panel can consume the same manifest before the remote driver sees it.
+        const exists = path => stat(path).then(info => info.isFile(), () => false);
+        if (await exists(result.manifestPath.replace(/\.json$/, '.done.json'))) remote.placed = result.files.length;
+        else if (await exists(result.manifestPath.replace(/\.json$/, '.failed.json'))) throw new Error(remote.error || 'Adobe 置入失败，请核对当前文档');
+        else if (!await exists(result.manifestPath)) throw new Error('未确认 Adobe 发件箱状态，请先核对当前文档');
       }
       json(res, CORS, 200, { ok: true, ...result, remote });
     } catch (err) { fail(res, CORS, err); }
@@ -79,7 +88,7 @@ export function register(router, h) {
       const body = JSON.parse(await readBody(req) || '{}');
       const projectDir = requireProject(body.cwd, body.project);
       await adobeBridge.activate({ projectDir, projectName: basename(projectDir), sessionId: body.sessionId });
-      const result = await adobeBridge.pullSelection(body.app, projectDir, { merged: body.merged === true, dpi: body.dpi });
+      const result = await adobeBridge.pullSelection(body.app, projectDir, { merged: body.merged === true, dpi: body.dpi, singleJob: body.singleJob === true });
       json(res, CORS, 200, { ok: true, ...result });
     } catch (err) { fail(res, CORS, err); }
   });

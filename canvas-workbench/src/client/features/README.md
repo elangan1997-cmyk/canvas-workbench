@@ -11,4 +11,4 @@
 | `project-browser/` | 项目选择/记忆 `projectChoices` 173-251 |
 | `export/` | PNG 导出 / PSD 导出入口 |
 | `chat-image-output/` | `canvasImagesDefinition` 807 + `ImageTail` 915-1129 + 提取管线 542-806（文档 §27 建议并入统一 Asset 服务） |
-| `video-generation/` | **仅接口占位**，v1.8 不实现（禁止 5） |
+| `video-generation/` | 图文 / 视频切换、分镜时间线、Agent 分镜同步、本地无声 MP4 导出 |

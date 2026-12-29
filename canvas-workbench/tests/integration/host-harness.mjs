@@ -13,7 +13,7 @@ import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, symlink, cp, stat, readFile, realpath, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export function defaultDshNodeModules() {
@@ -29,12 +29,33 @@ function which(name) {
   });
 }
 
+// Test both versions of the actual route without opening a window on the user's desktop.
+function isDesktopOpen(cmd, args) {
+  const name = win32.basename(cmd).toLowerCase();
+  if (['open', 'xdg-open', 'explorer', 'explorer.exe'].includes(name)) return true;
+  if (!/^(powershell|pwsh)(\.exe)?$/.test(name)) return false;
+  const i = args.findIndex(arg => /^-encodedcommand$/i.test(arg));
+  const script = i < 0 ? args.join(' ') : Buffer.from(args[i + 1] || '', 'base64').toString('utf16le');
+  return /\bStart-Process\s+explorer(?:\.exe)?\b/i.test(script);
+}
+
 /** 与 DSH ctx.subprocess.spawn 形状一致的最小实现：handle.done / handle.collected.stdout.readFrom(0).text / terminate。 */
 function makeSubprocess() {
+  const desktopOpens = [];
   return {
-    async resolveExecutable(name) { return which(name); },
+    desktopOpens,
+    async resolveExecutable(name) { return isDesktopOpen(name, []) ? name : which(name); },
     spawn({ argv, cwd }) {
       const [cmd, ...args] = argv;
+      if (isDesktopOpen(cmd, args)) {
+        desktopOpens.push({ argv: [...argv], cwd });
+        const empty = { readFrom: () => ({ text: '' }) };
+        return {
+          done: Promise.resolve({ exitCode: 0, signal: null }),
+          collected: { stdout: empty, stderr: empty },
+          terminate: async () => {}
+        };
+      }
       const child = spawn(cmd, args, { cwd: cwd || undefined, stdio: ['ignore', 'pipe', 'pipe'] });
       const buf = { stdout: [], stderr: [] };
       child.stdout.on('data', (d) => buf.stdout.push(d));
@@ -110,6 +131,18 @@ export async function startHost({ pluginDir, port = 0, workspaceRoot = null, nod
     recursive: true,
     filter: (src) => !/[\\/](node_modules|\.git|tests|docs)([\\/]|$)/.test(src) && !/[\\/]\._/.test(src)
   });
+  // The isolated HTTP host must not install desktop tools or trigger the
+  // delayed provisioner while a long render is in progress. Only suppress
+  // startup side effects in this temporary copy, leaving routes intact.
+  const entry = join(stage,'src','host','index.js');
+  const startup = await readFile(entry,'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return ''; // Older parity fixtures have a single lib/index.js.
+  });
+  const isolated = startup
+    .replace('  startToolchainProvisioning(ctx);','')
+    .replace('  adobeBridge.ensureInstalled().catch(() => {});','');
+  if (isolated !== startup) await writeFile(entry,isolated);
   try { await realpath(nodeModules); await symlink(nodeModules, join(stageRoot, 'node_modules'), 'dir'); }
   catch (err) { throw new Error('DSH node_modules 不可用（用于解析 @deepseek-ai/*）：' + nodeModules + ' — ' + err.message); }
 

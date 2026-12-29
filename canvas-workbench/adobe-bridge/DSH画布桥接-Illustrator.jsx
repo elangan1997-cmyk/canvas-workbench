@@ -264,7 +264,7 @@
         }
         wantL = tab.rect[0] + origin.bounds.left + relL * sx;
         wantT = tab.rect[1] - (origin.bounds.top + relT * sy);
-      } else if (!origin) {
+      } else {
         var cw = sb[2] - sb[0], ch = sb[1] - sb[3];
         wantL = tab.rect[0] + (tab.width - cw) / 2;
         wantT = tab.rect[1] - (tab.height - ch) / 2;
@@ -295,7 +295,7 @@
           for (j = 0; j < m.files.length; j++) {
             var f = new File(B.child(jobs[i].file.parent, m.files[j].file));
             if (!f.exists) throw new Error('文件不存在：' + m.files[j].file);
-            var origin = m.origin;
+            var origin = m.files[j].origin === undefined ? m.origin : m.files[j].origin;
             var label = origin && origin.layer && origin.layer.name ? origin.layer.name : B.baseName(m.files[j].name || m.files[j].file);
             var kind = String(m.files[j].kind || B.extOf(m.files[j].file)).toLowerCase();
             if (mode === 'open') {

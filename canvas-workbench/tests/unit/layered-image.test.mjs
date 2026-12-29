@@ -678,3 +678,26 @@ test('painting exports an explicitly labelled source-faithful PSD draft without 
  const doc=readPsd(await readFile(result.exports[0].path),{skipLayerImageData:true,skipCompositeImageData:true});assert.ok(doc.children.find(e=>e.name==='底框').vectorMask);
  assert.ok(result.performance.endedAt);assert.equal(result.performance.imageRequests,0);
  });
+
+
+test('local poster preserves separate photographs without overriding explicit or overlapping cutouts', async () => {
+  const {localPhotoPlan} = await import('../../src/host/services/layered-source-policy.js');
+  const photo={type:'image',visualKind:'product',extractionMode:'cutout',enabled:true,x:1,y:35,width:88,height:62};
+  const text={type:'text',nativeText:true,enabled:true,x:1,y:1,width:98,height:25};
+  const poster={localOnly:true,editableText:true,reconstruction:'preserve',width:100,height:100,elements:[text,photo]};
+  assert.deepEqual(localPhotoPlan(poster),[photo]);
+  for (const override of [{localOnly:false},{editableText:false},{reconstruction:'complete'},{splitMode:'painting'},
+    {elements:[text,{...photo,modeLocked:true}]},{elements:[text,{...photo,y:10}]},{elements:[{...text,nativeText:false},photo]}])
+    assert.equal(localPhotoPlan({...poster,...override}),null);
+});
+
+test('poster OCR line can refit a clipped span but cannot replace words or merge different styles', async () => {
+  const {posterTitleCandidate} = await import('../../src/host/services/layered-source-policy.js');
+  const left={type:'text',enabled:true,id:'L',x:5,y:10,width:90,height:30,fontSize:30,z:1,color:'#111',text:'HELLO'};
+  const right={...left,id:'R',x:105,width:10,text:'99',sourceTextFallback:true};
+  const line={confidence:94,text:'HELL0 99',x:5,y:10,width:115,height:30};
+  assert.equal(posterTitleCandidate([left,right],[line])[0].text,'HELLO 99');
+  assert.equal(posterTitleCandidate([left,right],[{...line,text:'HELL0 98'}]),null);
+  assert.equal(posterTitleCandidate([left,{...right,color:'#fff'}],[line]),null);
+  assert.equal(posterTitleCandidate([left,right],[{...line,confidence:30}]),null);
+});

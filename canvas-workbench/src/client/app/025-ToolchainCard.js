@@ -33,7 +33,7 @@
       if (!entries.length) return null;
       const stateText = (item) => {
         switch (item.state) {
-          case 'ready': return '已就绪';
+          case 'ready': return item.updateWarning ? '已加载 · 更新未完成' : '已就绪';
           case 'downloading': return item.percent ? '下载中 ' + item.percent + '%' : '下载中…';
           case 'extracting': return '解压中…';
           case 'preparing': return '安装依赖中…';
@@ -59,7 +59,7 @@
       return React.createElement('div', { className: 'dsh-canvas-toolchain' },
         React.createElement('div', { className: 'dsh-canvas-toolchain-head' },
           React.createElement('span', null, '本地工具链'),
-          React.createElement('small', null, allReady ? '全部就绪，无需等待' : '后台自动准备，首次使用前无需手动操作'),
+          React.createElement('small', null, status.items.dshCodex?.updateWarning ? '正在使用本机 Codex 组件' : allReady ? '全部就绪，无需等待' : '后台自动准备，首次使用前无需手动操作'),
           allReady ? null : React.createElement('button', { className: 'dsh-canvas-tb', disabled: busy, onClick: prepareNow }, busy ? '准备中…' : '立即准备'),
           React.createElement('button', { className: 'dsh-canvas-tb', onClick: toggleLog }, logOpen ? '收起日志' : '运行日志')
         ),
@@ -69,6 +69,9 @@
             React.createElement('span', { className: 'dsh-canvas-toolchain-state is-' + entry.item.state }, stateText(entry.item))
           ))
         ),
+        status.items.dshCodex?.updateWarning ? React.createElement('small', {
+          style: { display: 'block', marginTop: 8, lineHeight: 1.6, overflowWrap: 'anywhere' }
+        }, '未能自动更新 Codex。' + status.items.dshCodex.updateWarning) : null,
         logOpen ? React.createElement('pre', { className: 'dsh-canvas-toolchain-log', style: { maxHeight: '180px', overflow: 'auto', margin: '6px 0 0', padding: '8px', fontSize: '11px', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-all', opacity: 0.9 } }, logText || '…') : null
       );
     }

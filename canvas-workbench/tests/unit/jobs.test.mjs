@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import { createJob, canTransition, JOB_STATUSES, TERMINAL_STATUSES } from '../../src/shared/contracts/generation-job.js';
 import { createJobManager } from '../../src/host/jobs/job-manager.js';
@@ -124,4 +125,30 @@ test('jobTrackingMiddleware：只包裹目标路由；按状态码 complete/fail
   assert.equal(list[2].error.message, 'crash');
   assert.equal(Object.keys(JOB_ROUTES).length, 5);
   assert.deepEqual(calls, ['edit']);
+});
+
+test('响应一发完就可查到任务结果，异步清理结束不会二次结算或覆盖取消', async () => {
+  for (const [statusCode, expected] of [[500, 'failed'], [200, 'completed'], [200, 'cancelled']]) {
+    const jobs = createJobManager();
+    const res = new EventEmitter();
+    const events = [];
+    jobs.bus.on('*', ({ event }) => events.push(event));
+    let release;
+    const cleanup = new Promise(resolve => { release = resolve; });
+    const tracked = jobTrackingMiddleware(jobs)({ path: '/dsh-canvas/ocr-image' }, async () => {
+      res.statusCode = statusCode;
+      if (expected === 'cancelled') jobs.cancel(jobs.list()[0].id);
+      res.emit('finish');
+      await cleanup;
+    });
+    const pending = tracked({ method: 'POST' }, res);
+    const sent = jobs.list()[0];
+    release();
+    await pending;
+    assert.equal(sent.status, expected);
+    if (expected === 'failed') assert.equal(sent.error.code, 'HTTP_500');
+    assert.deepEqual(jobs.get(sent.id), sent);
+    assert.equal(events.length, 3, '创建、开始、一次终态');
+    assert.equal(res.listenerCount('finish'), 0);
+  }
 });

@@ -131,6 +131,75 @@ function Get-ProfileList {
   return $profiles
 }
 
+# 只查本地文件，不运行 PATH 或配置中指定的视频工具。
+function Find-VideoProgram([string]$name, [string[]]$directories) {
+  foreach ($dir in $directories) {
+    $path = $dir.Trim().Trim('"')
+    if ($path -notmatch '^[A-Za-z]:[\\/]') { continue }
+    try {
+      $candidate = [System.IO.Path]::Combine($path, $name)
+      if ([System.IO.File]::Exists($candidate)) { return $candidate }
+    } catch { continue }
+  }
+}
+
+function Show-VideoDiagnostics {
+  $root = $DshRoot
+  if ($env:DSH_HOME) { $root = $env:DSH_HOME }
+  if ($root -notmatch '^[A-Za-z]:[\\/]') {
+    Say '[可选视频] 请使用带盘符的本机 DSH_HOME 绝对路径。'
+    return
+  }
+  $base = [System.IO.Path]::Combine($root, 'canvas-workbench')
+  $bin = [System.IO.Path]::Combine($base, 'bin')
+  $dirs = @($env:PATH -split ';') + @($bin)
+  $ffmpeg = Find-VideoProgram 'ffmpeg.exe' $dirs
+  if ($ffmpeg) {
+    Say "[可选视频] 找到 FFmpeg 文件 $ffmpeg"
+    $dirs = @([System.IO.Path]::GetDirectoryName($ffmpeg)) + $dirs
+  } else {
+    Say "[可选视频] 未找到 ffmpeg.exe。请将支持 libx264 的 FFmpeg 放入 $bin 或加入 PATH，供视频导出和配音试听使用。"
+  }
+  $probe = Find-VideoProgram 'ffprobe.exe' $dirs
+  if ($probe) { Say "[可选视频] 找到 FFprobe 文件 $probe" }
+  else { Say "[可选视频] 未找到 ffprobe.exe。请放入 FFmpeg 同目录、$bin 或 PATH，供剪辑读取视频信息。" }
+
+  $config = [System.IO.Path]::Combine($base, 'remotion-runtime.json')
+  if (-not [System.IO.File]::Exists($config)) {
+    Say "[可选视频] 使用 Remotion 剪辑和后期前，请按 WINDOWS-TEST-CHECKLIST.md 配置 $config"
+    return
+  }
+  $info = Get-Item -LiteralPath $config -Force
+  if ($info.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+    Say '[可选视频] remotion-runtime.json 不能使用链接。'
+    return
+  }
+  $json = Get-Content -LiteralPath $config -Raw -Encoding UTF8
+  if (-not $json -or -not $json.TrimStart().StartsWith('{')) {
+    Say '[可选视频] remotion-runtime.json 需要一个包含 node、browser 和 modules 的 JSON 对象。'
+    return
+  }
+  $runtime = $json | ConvertFrom-Json -ErrorAction Stop
+  $missing = @()
+  foreach ($key in @('node', 'browser', 'modules')) {
+    $path = $runtime.$key
+    if ($runtime.PSObject.Properties.Name -cnotcontains $key -or $path -isnot [string] -or $path -notmatch '^[A-Za-z]:[\\/]') {
+      $missing += "$key 的本机绝对路径"
+    } elseif ($key -ne 'modules') {
+      if ($path -notmatch '\.exe$' -or -not [System.IO.File]::Exists($path)) { $missing += "$key 可执行文件" }
+    } elseif (-not [System.IO.Directory]::Exists($path)) {
+      $missing += 'modules 目录'
+    } else {
+      foreach ($package in @('remotion', 'react', 'react-dom', '@remotion/bundler', '@remotion/renderer')) {
+        $manifest = [System.IO.Path]::Combine($path, $package, 'package.json')
+        if (-not [System.IO.File]::Exists($manifest)) { $missing += $package }
+      }
+    }
+  }
+  if ($missing.Count) { Say "[可选视频] 请检查 Remotion 配置中的 $($missing -join '、')。" }
+  else { Say '[可选视频] 已找到 Remotion 运行文件和包清单。实际渲染请在画布验证。' }
+}
+
 # ---------------- 主流程 ----------------
 
 Say "== DSH Canvas Suite Windows 安装器（源码方式） =="
@@ -264,6 +333,9 @@ try {
     Say "DSH HTTP 当前不可用（未启动不算失败；启动 DSH 后重跑 -CheckOnly 确认）"
   }
 }
+
+try { Show-VideoDiagnostics }
+catch { Say '[可选视频] 无法完成检查，请核对 DSH_HOME、remotion-runtime.json 的 UTF-8 编码、JSON 格式和读取权限。' }
 
 if ($failures -gt 0) { Fail "检查未通过：$failures 项" }
 if ($CheckOnly) { Say "[OK] 健康检查完成" } else { Say "[OK] 同步与健康检查完成" }

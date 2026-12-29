@@ -42,7 +42,7 @@ test('batch isolates failures, preserves originals, resumes only failed files an
     calls.push(item.name); if (item.name === '2.png' && fail) throw new Error('controlled bad image');
     const path = join(job.project, 'assets', item.name); await writeFile(path, 'result'); return [{ path, width: 80, height: 120 }];
   });
-  const created = await f.service.submit(f.body); let job = await f.service.settled(created);
+  const created = await f.service.submit({ ...f.body, openCanvas: true }); let job = await f.service.settled(created);
   assert.equal(job.status, 'partial'); assert.equal(job.completed, 1); assert.equal(job.failed, 1);
   assert.equal(await readFile(join(f.input, '1.png'), 'utf8'), 'original1');
   assert.equal((await readAutomationCanvas(job.project)).elements.length, 1);
@@ -56,6 +56,18 @@ test('batch isolates failures, preserves originals, resumes only failed files an
   assert.equal((await restarted.get(created)).completed, 2);
   assert.equal((await restarted.list({ sessionId: 'sid' }))[0].items, undefined);
   assert.equal((await restarted.get(created)).model.model, 'current-model');
+});
+
+test('auto-created jobs share one 画布自动任务 project and do not auto-open by default', async t => {
+  const f = await fixture(t);
+  const a = await f.service.submit({ ...f.body, projectName: 'first batch' });
+  const b = await f.service.submit({ ...f.body, folder: '', paths: [join(f.input, '2.png')], projectName: 'second batch' });
+  const ja = await f.service.settled(a), jb = await f.service.settled(b);
+  assert.equal(ja.project, join(f.root, '画布自动任务'));
+  assert.equal(jb.project, ja.project);
+  assert.equal(ja.openCanvas, false); assert.equal(jb.openCanvas, false);
+  assert.equal((await readAutomationCanvas(ja.project)).elements.length, 2);
+  assert.deepEqual((await readdir(f.root)).sort(), ['input', 'queue', '画布自动任务'].sort());
 });
 
 test('queued cancellation prevents execution; active cancellation stops following files and retains returned outputs', async t => {
@@ -158,6 +170,16 @@ test('official chat tool maps structured folder/object actions and respects canc
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'sid' } } };
   const value = await spec.execute({ action: 'submit', operation: 'flat_psd', folder: '/images', max_files: 5 }, exec);
   assert.deepEqual(value, { ok: true, action: 'submit', id: 'job' }); assert.equal(received.sessionId, 'sid'); assert.equal(received.maxFiles, 5); assert.equal(received.project, '/current');
+  let wakes = 0;
+  service.submit = async () => ({ id: 'quick', total: 5, status: 'queued' });
+  service.waitForUpdate = async ({ id }, ms, signal) => {
+    assert.equal(id, 'quick'); assert.ok(ms > 0 && ms <= 9000); assert.equal(signal, exec.signal);
+    return { id, status: ++wakes > 1 ? 'completed' : 'running' };
+  };
+  assert.equal((await spec.execute({ action:'submit', operation:'flat_psd' }, exec)).status, 'completed');
+  assert.equal((await spec.execute({ action:'submit', operation:'flat_psd', wait_ms:0 }, exec)).status, 'queued');
+  assert.equal((await spec.execute({ action:'submit', operation:'layered_export' }, exec)).status, 'queued');
+  assert.equal(wakes, 2);
   const aborted = new AbortController(); aborted.abort(); received = null;
   await assert.rejects(spec.execute({ action: 'submit' }, { ...exec, signal: aborted.signal })); assert.equal(received, null);
 });

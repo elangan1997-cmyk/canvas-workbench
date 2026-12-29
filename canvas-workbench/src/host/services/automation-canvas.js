@@ -21,7 +21,7 @@ export async function mutateAutomationCanvas(h, project, mutate) {
   const pending = (h.stateWriteChains.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
     const value = await readAutomationCanvas(project);
     const before = Number(value.dshMeta?.revision || value.dshMeta?.savedAt || 0);
-    await mutate(value);
+    if (await mutate(value) === false) return value;
     const revision = Math.max(Date.now(), before + 1);
     value.dshMeta = { ...value.dshMeta, baseRevision: before, revision, savedAt: revision, clientId: 'canvas-workbench-automation' };
     await mkdir(join(project, 'assets'), { recursive: true });
@@ -50,6 +50,7 @@ export async function appendAutomationOutputs(h, project, outputs, jobId) {
   return mutateAutomationCanvas(h, project, scene => {
     scene.files ||= {};
     const paths = new Set(scene.elements.filter(e => !e.isDeleted).map(e => e.customData?.dshSourcePath));
+    if (outputs.every(output => paths.has(output.path))) return false;
     const columns = Math.min(5, Math.max(1, Math.ceil(Math.sqrt(outputs.length * 1.35))));
     const now = Date.now(); let index = scene.elements.filter(e => !e.isDeleted).length;
     for (const output of outputs) {
@@ -63,12 +64,17 @@ export async function appendAutomationOutputs(h, project, outputs, jobId) {
         isDeleted: false, groupIds: [], frameId: null, boundElements: null, updated: now, created: now, link: null, locked: false, roundness: null,
         status: 'saved', scale: [1, 1], crop: null, customData: { dshSourcePath: output.path, dshFileName: output.name || basename(output.path),
           dshSourceKind: output.kind || 'image', dshManaged: true, dshMtime: output.mtime || now, dshAutomationJobId: jobId,...(output.sourceItemId?{dshAutomationItemId:output.sourceItemId}:{}) } };
+      if (output.below) {
+        e.x = 80;
+        e.y = scene.elements.reduce((y, item) => item.isDeleted ? y :
+          Math.max(y, (Number(item.y) || 0) + (Number(item.height) || 0) + 56), 80);
+      }
       if(replacement){
         const previousFileId=replacement.fileId;
         Object.assign(replacement,{fileId,customData:{...replacement.customData,...e.customData},updated:now,version:(replacement.version||0)+1,versionNonce:e.versionNonce});
         if(!scene.elements.some(item=>item!==replacement&&!item.isDeleted&&item.fileId===previousFileId))delete scene.files[previousFileId];
       }else scene.elements.push(e);
-      scene.files[fileId] = { id: fileId, mimeType: 'image/png', dshPath: output.path, created: now, lastRetrieved: now };
+      scene.files[fileId] = { id: fileId, mimeType: output.mime || 'image/png', dshPath: output.path, created: now, lastRetrieved: now };
       paths.add(output.path); index++;
     }
   });

@@ -57,7 +57,7 @@ export const BUILTIN_FEATURES = Object.freeze([
   { id: 'text-edit', name: '文字识别与重建', capabilities: ['text.recognition'] },
   { id: 'psd-export', name: 'PSD 导出', capabilities: ['text.psd-export', 'python.available'] },
   { id: 'export', name: 'PNG 导出', capabilities: ['canvas.basic'] },
-  { id: 'video-generation', name: '视频生成（预留）', capabilities: ['video.generate'] }
+  { id: 'video-generation', name: '视频生成', capabilities: ['video.generate'] }
 ]);
 
 /** 由 /dsh-canvas/health 的返回推导 capability 集合（Client 侧用；Host 侧可直接构造）。 */
@@ -71,6 +71,6 @@ export function capabilitiesFromHealth(health = {}) {
   caps['text.recognition'] = Boolean(c.llm && c.attachments);
   caps['python.available'] = health.platform ? health.platform.localPythonFeatures !== 'unavailable' : false;
   caps['text.psd-export'] = caps['python.available'];
-  caps['video.generate'] = false;
+  caps['video.generate'] = Boolean(health.videoEngine?.ready);
   return caps;
 }

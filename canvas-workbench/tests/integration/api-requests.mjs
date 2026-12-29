@@ -1,12 +1,10 @@
-// 共享的 API 回归请求清单：基线采样（CDP 走真实 DSH）与独立 Host 基座（假 ctx）共用同一份，
-// 保证「重构前 / 重构后」比较的是完全相同的请求。
-//
-// 所有请求只读或可自我还原（materials/tag 先标记再清除），不触碰用户项目与凭据。
+// 基线与候选用相同的独立 Host 清单。实机采样排除会打开桌面窗口的请求。
+// 此清单会改名并删除测试项目，仅可传入专用的临时项目目录。
 
 import { createHash } from 'node:crypto';
 import { join, dirname } from 'node:path';
 
-export function buildRequests(fixtureDir) {
+export function buildRequests(fixtureDir, { live = false } = {}) {
   const root = dirname(fixtureDir);
   const assets = join(fixtureDir, 'assets');
   const enc = encodeURIComponent;
@@ -60,7 +58,7 @@ export function buildRequests(fixtureDir) {
     { name: 'backup-canvas', method: 'POST', path: '/dsh-canvas/backup-canvas', body: { cwd: root, project: fixtureDir, snapshot: { elements: [], appState: {}, files: {} } } },
     { name: 'chat-context-post', method: 'POST', path: '/dsh-canvas/chat-context', body: { cwd: root, project: fixtureDir, designMode: true, sessionId: 'parity-session' } },
     { name: 'chat-context-bad', method: 'POST', path: '/dsh-canvas/chat-context', body: {} },
-    { name: 'open-project', method: 'POST', path: '/dsh-canvas/open-project', body: { cwd: root, project: fixtureDir } },
+    { name: 'open-project', isolatedOnly: true, method: 'POST', path: '/dsh-canvas/open-project', body: { cwd: root, project: fixtureDir } },
     { name: 'ocr-no-llm', method: 'POST', path: '/dsh-canvas/ocr-image', body: { imageData: TINY_PNG, crops: [{ x: 0, y: 0, width: 8, height: 8 }] } },
     { name: 'export-psd-bad', method: 'POST', path: '/dsh-canvas/export-text-psd', body: { cwd: root, project: fixtureDir, blocks: [] } },
     { name: 'import-project-missing', method: 'POST', path: '/dsh-canvas/import-project', body: { path: join(root, 'does-not-exist') } },
@@ -68,7 +66,7 @@ export function buildRequests(fixtureDir) {
     { name: 'projects-after-rename', method: 'GET', path: `/dsh-canvas/projects?cwd=${enc(root)}` },
     { name: 'delete-project', method: 'POST', path: '/dsh-canvas/delete-project', body: { cwd: root, project: join(root, 'renamed-project') } },
     { name: 'projects-after-delete', method: 'GET', path: `/dsh-canvas/projects?cwd=${enc(root)}` }
-  ];
+  ].filter(req => !live || !req.isolatedOnly);
 }
 
 // 1×1 透明 PNG

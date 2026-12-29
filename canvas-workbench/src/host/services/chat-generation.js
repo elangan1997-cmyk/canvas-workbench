@@ -1,30 +1,57 @@
-// 聊天生图进行中状态注册表(v1.9)。
-// 宿主是唯一知道生成起止与产出路径的地方;客户端轮询
-// /dsh-canvas/generation-status 拿这份快照,驱动「生成中占位提示」与
-// 「完成后自动上画布」——只认这里登记的路径,read_image 等工具结果里
-// 提到的旧文件永远不会被误判为本轮产出。
-const chatGeneration = { active: 0, completed: [] };
+// 只记录聊天图像工具实际写盘的结果。一个批次持有独立的剩余张数，
+// 网络错误、用户取消或重复清理都只释放自己的占位。
+import { randomUUID } from 'node:crypto';
+
+const batches = new Map();
+const completed = [];
 const CHAT_GENERATION_COMPLETED_MAX = 50;
+let legacyActive = 0;
+const projectKey = path => {
+  const normalized = String(path || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[a-z]:/i.test(normalized) || normalized.startsWith('//') ? normalized.toLowerCase() : normalized;
+};
 
-/** 生成开始:active +1。与 endGeneration 成对(调用方须在 finally 里结束)。 */
-export function beginChatGeneration() {
-  chatGeneration.active += 1;
+export function beginChatGeneration(context, count = 1) {
+  if (!context) { legacyActive++; return; }
+  const batchId = randomUUID();
+  const total = Number.isSafeInteger(count) && count > 0 ? count : 1;
+  batches.set(batchId, { batchId, sessionId: String(context.sessionId || ''), project: String(context.project || ''), total, index: 0, imageSize: context.imageSize || '', startedAt: Date.now() });
+  return batchId;
 }
 
-/** 生成结束:active -1,下限 0(防御重复调用)。 */
-export function endChatGeneration() {
-  chatGeneration.active = Math.max(0, chatGeneration.active - 1);
+export function endChatGeneration(batchId) {
+  if (batchId === undefined) legacyActive = Math.max(0, legacyActive - 1);
+  else batches.delete(batchId);
 }
 
-/** 登记一条已落盘的本轮产出路径(环形上限 50 条,防无界增长)。 */
-export function noteChatGenerationCompleted(path) {
-  chatGeneration.completed.push({ path, at: Date.now() });
-  if (chatGeneration.completed.length > CHAT_GENERATION_COMPLETED_MAX) {
-    chatGeneration.completed.splice(0, chatGeneration.completed.length - CHAT_GENERATION_COMPLETED_MAX);
+// 同一步完成进度更新与产出登记。仅附件可用时也要释放占位，但不能伪造文件路径。
+export function noteChatGenerationCompleted(path, batchId) {
+  const batch = batches.get(batchId);
+  if (batchId !== undefined && !batch) return;
+  if (batch) {
+    batch.index++;
+    if (batch.index >= batch.total) batches.delete(batchId);
   }
+  const at = Date.now();
+  if (path) completed.push({ path, at, ...batch });
+  if (batch) batch.startedAt = at;
+  if (completed.length > CHAT_GENERATION_COMPLETED_MAX) completed.shift();
 }
 
-/** 当前快照(浅拷贝,调用方改不动内部状态)。 */
-export function chatGenerationStatus() {
-  return { active: chatGeneration.active, completed: [...chatGeneration.completed] };
+export function chatGenerationStatus(filter = {}) {
+  const global = filter.sessionId === undefined && filter.project === undefined;
+  const sessionId = String(filter.sessionId || '');
+  const project = projectKey(filter.project);
+  const matches = item => global || (item.sessionId === sessionId && (!item.project || projectKey(item.project) === project));
+  let active = global ? legacyActive : 0;
+  const slots = [];
+  for (const batch of batches.values()) if (matches(batch)) {
+    active += batch.total - batch.index;
+    // Only the first outstanding item of a serial request has started.
+    for (let i = batch.index; i < batch.total; ++i) slots.push({
+      batchId: batch.batchId, index: i + 1, total: batch.total, imageSize: batch.imageSize,
+      queued: i !== batch.index, startedAt: i === batch.index ? batch.startedAt : 0
+    });
+  }
+  return { active, slots, completed: completed.filter(matches).map(item => ({ ...item })) };
 }

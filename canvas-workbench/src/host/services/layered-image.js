@@ -16,7 +16,7 @@ import { textLayerGeometry } from './native-text-psd.js';
 import { analyzeLayeredImage, extractionPrompt, normalizeLayerElements } from './layered-image-model.js';
 import { buildLayeredIllustratorJsx, buildLayeredPsd, buildLayeredSvg } from './layered-image-export.js';
 import { calibrateLayeredAnalysis, checkLayerLayout, runLayerRefinementScript, hasBlockingLayerQuality, automaticLayerQuality, partitionReadbackTypography } from './layered-image-refinement.js';
-import { denseSourceStructure } from './layered-source-policy.js';
+import { denseSourceStructure, localPhotoPlan, posterTitleCandidate } from './layered-source-policy.js';
 import { enhanceLayerRegion,verifyEnhancedRegion } from './layered-image-enhancement.js';
 import { inspectLayerReadback,layerReadbackTimeout } from './layered-image-readback.js';
 import { refineLayerSourceRegions } from './layered-image-regions.js';
@@ -330,6 +330,12 @@ export function createLayeredImageService(h, overrides = {}) {
         Object.assign(e,{type:'image',visualKind:'graphic',extractionMode:'cutout',modeLocked:true,preserveSource:false,useOriginalRegion:true,foregroundColors:graphic.foregroundColors,sourceShapeFallback:true,file:output,status:'complete',error:'',requestState:'local',extractionEngine:'source-graphic-shape-evidence'});return;
       }
     }
+    // Recreate a source photograph from its original pixels on local retry.
+    // Normalization treats products as cutouts unless the user locks the mode.
+    if (e.type === 'image' && e.extractionEngine === 'source-photo-rectangle' && localPhotoPlan(task)?.includes(e)) {
+      e.extractionMode = 'photo';
+      task.warnings.push('“'+e.name+'”按原图矩形区域保留主体与周围背景，未做透明抠图。');
+    }
     if (e.type === 'shape' || e.extractionMode === 'photo' || e.sourceRegion) {
       const local = await pixel({ operation:'render-structure',input:task.reconstruction==='complete'&&task.analysisSource&&!e.useOriginalRegion?task.analysisSource:task.source,output,element:e,elements:task.elements },signal);
       e.file=output;e.status='complete';e.error='';e.requestState='local';e.extractionEngine=local.engine;
@@ -354,6 +360,21 @@ export function createLayeredImageService(h, overrides = {}) {
         task.warnings.push('“'+e.name+'”渲染字体不可用，已自动保留原字形区域：'+String(error.message||error).slice(0,180));
       }
       e.file = output; e.status = 'complete'; e.requestState = 'local'; return;
+    }
+    if (e.type === 'background') {
+      const photos = localPhotoPlan(task);
+      if (photos && photos.every(p => p.status === 'complete' &&
+          (p.extractionMode === 'photo' || p.extractionEngine === 'source-photo-rectangle'))) {
+        // A substituted font has a different ink mask. Using it to erase the
+        // original leaves double strokes behind after the designer edits text.
+        // For isolated type, fit the local surface to the original title box.
+        const plate = task.elements.map(layer => layer.nativeText ? {...layer, file:undefined} : layer);
+        const local = await pixel({operation:'source-layout-plate',input:task.source,output,elements:plate},signal);
+        Object.assign(e,{file:output,status:'complete',error:'',requestState:'local',extractionEngine:local.engine,
+          backgroundQualityIssues:local.issues || []});
+        task.sourcePlateFallbackIds = local.unresolvedTextIds || [];
+        return;
+      }
     }
     if (await exists(output) && !e.forceModelCutout && !(e.type === 'background' && e.plateVersion !== 6 && await exists(raw))) {
       let checked;
@@ -381,6 +402,17 @@ export function createLayeredImageService(h, overrides = {}) {
       await copyFile(task.source, output); e.file = output; e.status = 'complete'; return;
     }
     if (!await exists(raw)) {
+      // An isolated photographic subject may be inseparable from its soft
+      // shadow. Keep the exact rectangular image area under live text.
+      const photos = localPhotoPlan(task);
+      if (photos && photos.includes(e)) {
+        const local = await pixel({operation:'render-structure',input:task.source,output,
+          element:{...e,extractionMode:'photo'},elements:task.elements},signal);
+        Object.assign(e,{file:output,status:'complete',error:'',requestState:'local',
+          extractionEngine:local.engine,extractionMode:'photo',sourcePhotoFallback:true});
+        task.warnings.push('“'+e.name+'”按原图矩形区域保留主体与周围背景，未做透明抠图。');
+        return;
+      }
       if (task.localOnly) throw new Error('“' + e.name + '”无法在本地完整提取。请检查遮挡和图层合并，或关闭“仅使用原图提取”后再运行');
       if (e.requestState === 'unknown' && !task.retryUnknown) throw new Error('“' + e.name + '”上次请求结果未知。请核对服务记录，并接受可能重复消耗额度后再重试');
       if ((task.generationAttempts || 0) >= task.maxImageRequests) throw new Error('图像请求已达到本轮上限，已保留成功素材；提高请求上限后可继续');
@@ -651,6 +683,23 @@ export function createLayeredImageService(h, overrides = {}) {
       if(task.analysisStrategy==='dense'&&task.reconstruction!=='complete'){
         const resolved=denseSourceStructure(elements);elements=normalizeLayerElements(resolved.elements,task.width,task.height);
         task.analysisWarnings=[...new Set([...(task.analysisWarnings||[]),...resolved.warnings])];
+      }
+      if (!body.elements && task.autoRefine && localPhotoPlan({...task,elements,localOnly:body.localOnly === true}) &&
+          elements.some(e => e.type === 'text' && e.sourceTextFallback)) {
+        try {
+          const ocr = JSON.parse(await readFile(join(task.directory,'local-ocr.json'),'utf8'));
+          const candidate = posterTitleCandidate(elements,ocr.blocks || []);
+          if (candidate) {
+            const trial = {...task,elements:candidate};
+            await calibrate(trial, {editableText:true,fontPolicy:body.fontPolicy || task.quality?.fontPolicy || 'substitute'}, signal);
+            if (trial.elements.some(e => e.enabled && e.nativeText) &&
+                localPhotoPlan({...trial,localOnly:true}) && !hasBlockingLayerQuality(trial.quality)) {
+              elements = trial.elements;
+              task.quality = trial.quality;
+              task.analysisWarnings = [...trial.analysisWarnings, '同一行的标题片段已合并校准，文字内容沿用原识别结果。'];
+            }
+          }
+        } catch (error) { signal?.throwIfAborted(); /* Keep independently verified spans. */ }
       }
       if (!task.flat && task.reconstruction!=='complete' && elements.some(e=>e.enabled && e.type==='text' &&
         (/\r|\n/.test(e.text) || (!e.nativeText && e.textMode!=='image' && !e.sourceTextFallback && task.autoRefine)))) {

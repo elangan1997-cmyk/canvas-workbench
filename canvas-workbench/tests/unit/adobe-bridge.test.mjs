@@ -145,6 +145,19 @@ test('服务：返回 → 发件箱序号递增、永不覆盖、清单最后写
     assert.equal(second.seq, 2, '第二次序号 +1，不覆盖第一次');
     assert.equal((await readdir(dirs.outbox)).filter((n) => n.startsWith('0001')).length, 2, '0001 的文件与清单都还在');
     await assert.rejects(w.bridge.createReturn(w.projectDir, { app: 'photoshop', items: [] }), /没有可返回/);
+    const source = { protocol: 1, jobId: 'ai-many', app: 'illustrator', items: ['月牙', '闪电'].map((name, i) => ({
+      file: name + '.png', layer: { name, type: 'pathitem' }, bounds: { left: i * 20, top: 0, right: i * 20 + 10, bottom: 10 }
+    })) };
+    await writeFile(join(dirs.inbox.illustrator, 'ai-many.done.json'), JSON.stringify(source));
+    const items = ['闪电', '月牙', '无来源'].map(name => ({
+      path: edited, name: name + '-新版.psd', bridge: { jobId: 'ai-many', file: name + '.png' }
+    }));
+    const batch = await w.bridge.createReturn(w.projectDir, { app: 'illustrator', items });
+    const saved = JSON.parse(await readFile(batch.manifestPath, 'utf8'));
+    assert.equal(saved.origin, null);
+    assert.deepEqual(saved.files.map(f => f.origin?.bounds.left), [20, 0, undefined]);
+    assert.equal(saved.files[0].origin.layer.name, '闪电');
+    assert.equal(await w.bridge.resolveOrigin(w.projectDir, { jobId: 'ai-many', sourcePath: '未知.svg' }), null);
     await writeFile(join(w.projectDir, 'assets', 'x.txt'), 'nope');
     await assert.rejects(w.bridge.createReturn(w.projectDir, { app: 'photoshop', items: [{ path: join(w.projectDir, 'assets', 'x.txt'), name: 'x.txt' }] }), /不支持返回/);
     const status = await w.bridge.status();

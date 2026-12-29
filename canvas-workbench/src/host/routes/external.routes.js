@@ -7,16 +7,40 @@ import { readBody, respond } from '../server/http.js';
 import { expandHome, normalizeLocalPath } from '../../shared/utils/paths.js';
 import { MAX_SOURCE_BYTES, extOf, isSourceImagePath, sourceKindOf } from '../../shared/utils/image-types.js';
 import { name } from '../plugin-meta.js';
+import { videoFrameHandler } from '../services/video-frame.js';
+import { videoSettingsHandler } from '../services/video-settings.js';
+import { voiceSettingsHandler } from '../services/voice-settings.js';
+import { videoModelHandler } from '../services/video-model.js';
 
 export function register(router, h) {
   const { ctx, previewUrl, projectDirectory, runProcess, writeManagedImage } = h;
+  router.add({ method: 'POST', path: '/dsh-canvas/video-frame', prefix: false }, videoFrameHandler(ctx));
+  router.add({ method: null, path: '/dsh-canvas/video-settings', prefix: false }, videoSettingsHandler(h));
+  router.add({ method: null, path: '/dsh-canvas/voice-settings', prefix: false }, voiceSettingsHandler(h));
+  router.add({ method: 'POST', path: '/dsh-canvas/voice-preview', prefix: false }, async (req, res, context) => {
+    const { voicePreviewHandler } = await import('../services/voice-provider.js');
+    return voicePreviewHandler(h)(req, res, context);
+  });
+  router.add({ method: null, path: '/dsh-canvas/video-model', prefix: false }, videoModelHandler(h));
+  // Source document lookup stays on the host. A missing manifest must never
+  // silently fall back to editing the flattened preview.
+  async function sourceDocument(body, projectDir, app, format) {
+    if (!body.originJobId) return expandHome(String(body.sourcePath || ''));
+    if (!projectDir || typeof body.originJobId !== 'string') throw new Error('请先打开取图时的画布项目');
+    const origin = await h.adobeBridge.resolveOrigin(projectDir, {jobId: body.originJobId});
+    const path = origin?.document?.path;
+    if (origin?.app !== app || origin.jobId !== body.originJobId || !path || extOf(path) !== format)
+      throw new Error('找不到原始文档，请在 Adobe 中保存源稿后重新取图');
+    if (!(await stat(path).catch(() => null))?.isFile()) throw new Error('源稿已移动，请重新取图');
+    return path;
+  }
   router.add({ method: 'POST', path: '/dsh-canvas/open-in-photoshop', prefix: false }, async (req, res, { pathname, query, CORS, sameOriginRequest }) => {
           try {
             const body = JSON.parse(await readBody(req) || '{}');
             const projectDir = projectDirectory(body.cwd, body.project);
             if (!projectDir) throw new Error('当前聊天没有画布项目');
 
-            let path = expandHome(String(body.sourcePath || ''));
+            let path = await sourceDocument(body, projectDir, 'photoshop', 'psd');
             let materialized = false;
             if (path && isSourceImagePath(path)) {
               const info = await stat(path);
@@ -115,7 +139,7 @@ export function register(router, h) {
           try {
             const body = JSON.parse(await readBody(req) || '{}');
             const projectDir = projectDirectory(body.cwd, body.project);
-            const path = expandHome(String(body.sourcePath || ''));
+            const path = await sourceDocument(body, projectDir, 'illustrator', 'ai');
             const kind = sourceKindOf(path);
             if (!projectDir || !path || !isSourceImagePath(path)) throw new Error('Illustrator 编辑需要项目中的源文件（图片/SVG/PDF/AI/PSD 均可）');
             const info = await stat(path);

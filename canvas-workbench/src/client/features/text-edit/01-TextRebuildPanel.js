@@ -185,11 +185,12 @@
       return React.createElement('div', { className: 'dsh-text-rebuild-overlay', onPointerDown: (event) => event.stopPropagation() },
         React.createElement('div', { className: 'dsh-text-rebuild-panel', role: 'dialog', 'aria-modal': 'true' },
           React.createElement('div', { className: 'dsh-text-rebuild-head' },
+            React.createElement('span', { className: 'cw-panel-symbol' }, benchIcon('editType', 19)),
             React.createElement('div', null,
               React.createElement('div', { className: 'dsh-text-rebuild-title' }, '编辑图片文字'),
               React.createElement('div', { className: 'dsh-text-rebuild-subtitle' }, data.name || '当前选中图片', ' · 模型识别仅作候选，请逐条确认')
             ),
-            React.createElement('button', { className: 'dsh-text-rebuild-close', disabled: !!data.busy, onClick: props.onClose }, '×')
+            React.createElement('button', { className: 'dsh-text-rebuild-close', disabled: !!data.busy, 'aria-label': '关闭文字编辑', onClick: props.onClose }, benchIcon('close'))
           ),
           React.createElement('div', { className: 'dsh-text-rebuild-body' },
             React.createElement('div', { className: 'dsh-text-rebuild-preview' },
@@ -256,7 +257,7 @@
                   React.createElement('span', { className: 'dsh-text-zoom-value' }, Math.round(zoom * 100) + '%'),
                   React.createElement('button', { type: 'button', title: '放大', onClick: () => setPreviewZoom(zoomRef.current * 1.2) }, '+'),
                   React.createElement('button', { type: 'button', className: 'dsh-text-zoom-fit', onClick: resetPreviewView }, '适应'),
-                  React.createElement('button', { type: 'button', className: 'dsh-text-zoom-close', onClick: () => setZoomed(false) }, '×')
+                  React.createElement('button', { type: 'button', className: 'dsh-text-zoom-close', 'aria-label': '退出放大编辑', onClick: () => setZoomed(false) }, benchIcon('close'))
                 ),
               ),
               React.createElement('div', { className: 'dsh-text-zoom-stage', onWheel: wheelZoom, onPointerDown: beginPan, onPointerMove: movePan, onPointerUp: endPan, onPointerCancel: endPan, onPointerLeave: endPan, style: { cursor: panning ? 'grabbing' : (zoom > 1 ? 'grab' : 'default') } },

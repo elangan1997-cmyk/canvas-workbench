@@ -52,8 +52,9 @@ def match_token(e,regions):
         and min(r['x']+r['width'],e['x']+e['width'])-max(r['x'],e['x'])>=min(r['width'],e['width'])*.35]
     return min(matches,key=lambda r:abs(r['y']-e['y'])*4+abs(r['x']-e['x'])) if matches else None
 
-def refine(spec):
-    im=ImageOps.exif_transpose(Image.open(spec['input'])).convert('RGB')
+def refine(spec, im=None):
+    if im is None:
+        im=ImageOps.exif_transpose(Image.open(spec['input'])).convert('RGB')
     if im.width*im.height>20_000_000:raise ValueError('图片超过2000万像素')
     result=[];issues=[];warnings=[];tokens=ocr_token_regions(im,spec.get('ocrLines',[]))
     for raw in spec['elements']:
@@ -71,6 +72,20 @@ def refine(spec):
         e['cleanupBounds']={'x':x1,'y':y1,'width':x2-x1,'height':y2-y1}
         if not str(e.get('text','')).strip():
             issues.append({'id':e['id'],'code':'empty-text','severity':'error','message':'文字为空，请核对识别结果'});result.append(e);continue
+        angle=float(e.get('rotation',0))
+        if (abs(angle)==90 and not spec.get('complete') and (y2-y1)>(x2-x1)
+                and not has_cjk(e['text']) and len(e['text'].splitlines())==1):
+            # Solve upright, then return the actual baseline to source space.
+            tile=im.crop((x1,y1,x2,y2)).transpose(Image.Transpose.ROTATE_270 if angle<0 else Image.Transpose.ROTATE_90)
+            local=dict(e,x=0,y=0,width=tile.width,height=tile.height,rotation=0,textAlign='left')
+            check=refine({'elements':[local]},tile)
+            row=check['elements'][0];fit=row.get('textFit')
+            if fit and row.get('fontAvailable'):
+                dx,dy=fit['originOffsetX'],fit['baselineOffset']
+                ax,ay=(dy,tile.width-dx) if angle<0 else (tile.height-dy,dx)
+                fit.update(originOffsetX=ax,baselineOffset=ay)
+                row.update(x=x1,y=y1,width=x2-x1,height=y2-y1,rotation=angle,cleanupBounds=e['cleanupBounds'])
+                issues.extend(check['issues']);result.append(row);continue
         if spec.get('complete') and '\n' not in e['text'] and '\r' not in e['text'] and has_cjk(e['text']) and len(e['text'])>=2 and e['height']/e['width']>=len(e['text'])*.65:
             e['text']='\n'.join(e['text'])
         if ('\n' in e['text'] or '\r' in e['text'] or abs(float(e.get('rotation',0)))>2) and not spec.get('complete'):

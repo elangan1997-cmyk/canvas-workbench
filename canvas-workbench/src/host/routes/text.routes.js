@@ -9,6 +9,7 @@ import { readBody, respond } from '../server/http.js';
 import { runPythonSpec } from '../services/python-launch.js';
 import { decodeImageData, normalizeTextLayerText, safeImageName } from '../../shared/utils/data-url.js';
 import { analyzeSelectedText } from '../services/text-analysis.js';
+import { videoPlan } from '../services/video-plan.js';
 import { supplementTextCoverage } from '../services/text-coverage.js';
 import { buildNativeTextPsd, textLayerGeometry } from '../services/native-text-psd.js';
 import { buildIllustratorTextJsx } from '../services/illustrator-text.js';
@@ -18,6 +19,30 @@ import { name } from '../plugin-meta.js';
 
 export function register(router, h) {
   const { ctx, previewUrl, projectDirectory, runProcess, runProcessWithTimeout, writeManagedSource } = h;
+  router.add({ method: 'POST', path: '/dsh-canvas/video-plan', prefix: false }, async (req, res, { CORS, sameOriginRequest }) => {
+    const send = (code, body) => respond(res, code, { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify(body));
+    if (!sameOriginRequest() || req.headers?.['sec-fetch-site'] === 'cross-site') {
+      return send(403, { ok: false, error: '仅允许当前工作台生成分镜' });
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    res.once?.('close', cancel);
+    try {
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of req) {
+        bytes += chunk.length;
+        if (bytes > 12 * 1024 * 1024) return send(413, { ok: false, error: '分镜请求超过 12 MB，请缩小参考图预览' });
+        chunks.push(chunk);
+      }
+      const result = await videoPlan(h, JSON.parse(Buffer.concat(chunks).toString('utf8')), controller.signal);
+      if (!controller.signal.aborted) send(200, result);
+    } catch (error) {
+      if (!controller.signal.aborted) send(400, { ok: false, error: error.code === 'INVALID_VIDEO_PLAN' ? error.message : '分镜请求无效' });
+    } finally {
+      res.off?.('close', cancel);
+    }
+  });
   const calibrateTextStyles = async (input, blocks, selections = null) => {
     const python = await resolvePythonWithDeps(ctx);
     let geometryRefinedCount = 0;

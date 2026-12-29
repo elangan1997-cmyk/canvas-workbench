@@ -146,6 +146,7 @@ host 只认清单，且要求清单里列出的每个文件都存在、非空、
 - `seq` 由 host 扫描发件箱现有 `NNNN-*` 前缀取最大值 +1，**永不覆盖**，历史全留。
 - 文件 `kind`：`png | jpg | webp | psd | ai | svg | pdf`，原样返回（图片就是图片，分层就是分层）。
 - `origin` 可能为 `null`（画布里新生成的、与 Adobe 无出处关系的图）。
+- 单件读取顶层 `origin`。多件分别读取 `files[i].origin`（可为 null），缺少该字段时才兼容旧清单的顶层值。转 SVG 时保留原收件任务与原文件名，按二者匹配原图层和边界。
   出处解析顺序：元素 `customData.dshBridge.jobId` → 读 `来自*/<jobId>.done.json`；
   找不到再按文件名与清单 items 匹配；都没有 → `null`。
 - 脚本处理结果：成功改名 `<seq>.done.json`；失败改名 `<seq>.failed.json` 并把 `error` 字段写进去。

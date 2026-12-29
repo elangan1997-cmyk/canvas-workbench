@@ -6,7 +6,7 @@ import { imageEngineHealth } from '../../../lib/image-engine.js';
 import { chatGenerationStatus } from '../services/chat-generation.js';
 import { isMac, isWindows, platformCapabilities } from '../../../lib/platform.js';
 import { VENDOR_ASSETS } from '../vendor-assets.js';
-import { respond } from '../server/http.js';
+import { respond, parseQuery } from '../server/http.js';
 import { name } from '../plugin-meta.js';
 
 const PACKAGE_VERSION = (() => {
@@ -22,8 +22,8 @@ export function register(router, h) {
 
   // 聊天生图状态:进行中数量 + 最近完成的产出路径(客户端轮询,驱动
   // 「生成中占位提示」与「完成后自动上画布」)。只读,无副作用。
-  router.add({ method: 'GET', path: '/dsh-canvas/generation-status', prefix: false }, async (req, res, { CORS }) => {
-    respond(res, 200, { ...CORS, 'content-type': 'application/json' }, JSON.stringify({ ok: true, ...chatGenerationStatus() }));
+  router.add({ method: 'GET', path: '/dsh-canvas/generation-status', prefix: false }, async (req, res, { CORS, query }) => {
+    respond(res, 200, { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' }, JSON.stringify({ ok: true, ...chatGenerationStatus(parseQuery(query)) }));
   });
   // The canvas renderer must not depend on a public CDN.  DSH Desktop
   // may block third-party scripts inside srcdoc frames, and domestic or

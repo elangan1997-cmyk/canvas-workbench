@@ -2,12 +2,49 @@
     // 写入同一 canvas.json 时，host 可据此拒绝迟到的旧快照，避免删除内容
     // 被另一个聊天的旧状态“复活”。
     const CANVAS_CLIENT_ID = Math.random().toString(36).slice(2) + '-' + Date.now().toString(36);
+    const incrementalScenes = new WeakSet();
+    // Acknowledged bytes only, scoped to the active project revision. Files
+    // with the same ID can change, including same-size Photoshop replacements.
+    function inlineCanvasBytes(files) {
+      const baseline = new Map();
+      for (const [id, file] of Object.entries(files || {})) {
+        if (typeof file?.dataURL === 'string' && file.dataURL.length >= 65536) baseline.set(id, file.dataURL);
+      }
+      return baseline;
+    }
+    function canvasSaveCursor(snapshot, token) {
+      return { token, revision:Number(snapshot?.dshMeta?.revision || snapshot?.dshMeta?.savedAt || 0),
+        inline:incrementalScenes.has(snapshot) ? inlineCanvasBytes(snapshot.files) : null };
+    }
+    function mergeCanvasFiles(snapshot, previous) {
+      if (!Array.isArray(snapshot?.usedFileIds)) return snapshot;
+      const files = {};
+      for (const id of snapshot.usedFileIds) {
+        const file = snapshot.files?.[id] || previous?.files?.[id];
+        if (file) files[id] = file;
+      }
+      return { ...snapshot, files };
+    }
     let lastCanvasSaveAt = 0;
     let lastCanvasChangeAt = 0;
+    function isCanvasViewChange(next, previous) {
+      if (!Array.isArray(next.usedFileIds) || Object.keys(next.files || {}).length) return false;
+      if (!Array.isArray(previous.elements) || previous.elements.length !== next.elements?.length) return false;
+      if (next.usedFileIds.length !== Object.keys(previous.files || {}).length ||
+          next.usedFileIds.some(id => !previous.files?.[id])) return false;
+      return next.elements.every((item, index) => {
+        const before = previous.elements[index];
+        return item && before && item.id === before.id && item.fileId === before.fileId &&
+          item.version === before.version && item.versionNonce === before.versionNonce &&
+          item.isDeleted === before.isDeleted && item.updated === before.updated &&
+          item.x === before.x && item.y === before.y && item.width === before.width && item.height === before.height &&
+          JSON.stringify(item.customData) === JSON.stringify(before.customData);
+      });
+    }
     function markCanvasChanged(snapshot, previous) {
       if (!snapshot || typeof snapshot !== 'object') return snapshot;
       const previousMeta = previous && previous.dshMeta && typeof previous.dshMeta === 'object' ? previous.dshMeta : {};
-      const changedAt = Math.max(Date.now(), lastCanvasChangeAt + 1);
+      const changedAt = Math.max(Date.now(), lastCanvasChangeAt + 1, Number(previousMeta.revision || previousMeta.savedAt || 0) + 1);
       lastCanvasChangeAt = changedAt;
       const previousRevision = Number(previousMeta.revision || previousMeta.savedAt || 0);
       return {
@@ -88,17 +125,37 @@
       });
       return changed ? next : files;
     }
-    function loadState(cwd, project) {
-      return fetch(stateEndpoint(cwd, project), { method: 'GET', cache: 'no-store' })
-        .then((r) => r.text())
-        .then((t) => { try { return t && t !== 'null' ? JSON.parse(t) : null; } catch (e) { return null; } })
-        .catch(() => null);
+    async function loadState(cwd, project) {
+      const response = await fetch(stateEndpoint(cwd, project), { method: 'GET', cache: 'no-store' });
+      if (!response.ok) throw new Error('无法读取画布文件（HTTP ' + response.status + '）');
+      const snapshot = await response.json();
+      if (snapshot !== null && !Array.isArray(snapshot?.elements)) throw new Error('画布文件格式异常');
+      if (snapshot && response.headers?.get('x-canvas-inline-reuse') === '1') incrementalScenes.add(snapshot);
+      return snapshot;
     }
-    function saveState(json, cwd, project) {
-      if (!json) return Promise.resolve();
-      const body = typeof json === 'string' ? json : JSON.stringify(versionedCanvasState(json));
-      return fetch(stateEndpoint(cwd, project), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
-        .catch(() => {});
+    async function saveState(snapshot, cwd, project, cursor) {
+      const scene = versionedCanvasState(snapshot);
+      const inline = inlineCanvasBytes(scene.files);
+      const reuse = [];
+      if (cursor?.inline && cursor.revision > 0 && cursor.revision === scene.dshMeta.baseRevision) {
+        for (const [id, bytes] of inline) {
+          if (cursor.inline.get(id) === bytes) reuse.push(id);
+        }
+      }
+      // The envelope deliberately has no root elements. An older host would
+      // reject it instead of accidentally persisting an incomplete snapshot.
+      if (reuse.length) {
+        scene.files = { ...scene.files };
+        for (const id of reuse) scene.files[id] = { ...scene.files[id], dataURL:undefined };
+      }
+      const body = JSON.stringify(reuse.length ? { canvasDelta:1, reuse, scene } : scene);
+      const response = await fetch(stateEndpoint(cwd, project), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      if (!response.ok) throw new Error('写入失败（HTTP ' + response.status + '），请检查项目目录和磁盘空间');
+      const receipt = await response.json();
+      if (!receipt?.ok) throw new Error(receipt?.error || '没有收到保存确认');
+      if (receipt.stale) throw new Error('其他窗口已更新此项目，请先导出当前修改，再重新打开项目');
+      if (cursor) cursor.inline = response.headers?.get('x-canvas-inline-reuse') === '1' ? inline : null;
+      return receipt;
     }
     function listProjects(cwd) {
       return fetch('/dsh-canvas/projects?cwd=' + encodeURIComponent(cwd), { cache: 'no-store' }).then((r) => r.json());

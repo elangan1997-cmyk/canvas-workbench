@@ -22,8 +22,8 @@ export function normalizeImageSize(value) {
   return IMAGE_SIZE_VALUES.has(String(value || '').trim()) ? String(value || '').trim() : 'auto';
 }
 
-/** 聊天生图单次数量:仅 API 引擎生效(dsh-codex 原生工具恒为单张)。 */
-export const IMAGE_COUNT_VALUES = new Set([1, 2, 4, 8]);
+/** 聊天生图单次数量:由统一路由逐张生成，两个引擎共用。 */
+export const IMAGE_COUNT_VALUES = new Set([1, 2, 4, 5, 8]);
 export function normalizeImageCount(value) {
   const num = Number(value);
   return IMAGE_COUNT_VALUES.has(num) ? num : 1;

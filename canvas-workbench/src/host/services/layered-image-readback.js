@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {name} from '../plugin-meta.js';
 import {layerAnalysisRegions} from './layered-image-analysis.js';
+import {modelCallOptions} from './model-call-options.js';
 
 export function parseReadbackResult(text){
  const raw=String(text||'').replace(/<think>[\s\S]*?<\/think>/gi,'');
@@ -64,7 +65,7 @@ export async function inspectLayerReadback(ctx,task,preview,signal,{pixel,onProg
   for(const [i,file] of [source,candidate].entries())content.push({type:'image',attachment:await ctx.attachments.saveImage({data:new Uint8Array(await readFile(file)),mediaType:'image/png',name:i?'局部装配预览':'局部原图'})});
   let assembler;
   for(const maxTokens of [8000,16000]){
-   const prepared=await ctx.llm.prepareCall({...task.analysisModel,maxTokens,reasoningEffort:'low'},signal);assembler=new BlockAssembler();
+   const prepared=await ctx.llm.prepareCall(modelCallOptions({...task.analysisModel,maxTokens},task.analysisModel),signal);assembler=new BlockAssembler();
    for await(const chunk of prepared.stream({...prepared.config,messages:[createUserMessage({source:Object.freeze({kind:'plugin:'+name}),content})],system:buildLayerReadbackPrompt(task),signal,purpose:'canvas-layer-readback'}))assembler.push(chunk);
    if(assembler.finish.kind==='stop')break;if(assembler.finish.kind!=='max-tokens')throw new Error('装配核验未完成：'+assembler.finish.kind);
   }

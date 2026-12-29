@@ -27,10 +27,11 @@
       let timer = 0;
       let disposed = false;
       let busy = false;
+      let fastUntil = 0;
       const schedule = () => {
         if (disposed) return;
         clearTimeout(timer);
-        timer = setTimeout(tick, ADOBE_BRIDGE_POLL_MS);
+        timer = setTimeout(tick, Date.now() < fastUntil ? 250 : ADOBE_BRIDGE_POLL_MS);
       };
       const tick = async () => {
         if (disposed) return;
@@ -43,14 +44,16 @@
           const result = await adobeBridgeJson('/dsh-canvas/adobe-bridge/inbound?' + adobeBridgeQuery(current));
           if (disposed || !result.ok || !result.data || !result.data.ok || !Array.isArray(result.data.jobs)) return;
           for (const job of result.data.jobs) {
+            if (disposed || current.project !== getProject()?.project || current.sessionId !== getProject()?.sessionId) return;
             const items = Array.isArray(job.items) ? job.items : [];
             const fresh = items.filter((item) => item && item.path && !isLinked(item.path) && !isQueued(item.path));
             if (fresh.length) {
               addImages(fresh.map((item) => ({
                 path: item.path, name: item.name, mtime: item.mtime, size: item.size, kind: item.kind, url: item.url, managed: true, explicit: true,
-                customData: { dshBridge: { jobId: job.jobId, app: job.app, layer: item.layer && item.layer.name || '', document: job.document && job.document.name || '' } }
+                customData: { dshBridge: { jobId: job.jobId, file: item.name, app: job.app, layer: item.layer && item.layer.name || '', document: job.document && job.document.name || '' } }
               })));
             }
+            fastUntil = 0;
             await adobeBridgeJson('/dsh-canvas/adobe-bridge/ack', { ...heartbeat, manifest: job.manifestName }).catch(() => null);
             const label = ADOBE_BRIDGE_APP_LABELS[job.app] || job.app;
             const names = items.map((item) => (item.layer && item.layer.name) || item.name).join('、');
@@ -65,20 +68,22 @@
       };
       return {
         start() { disposed = false; clearTimeout(timer); void tick(); },
+        collectNow() { if (!disposed) { fastUntil = Date.now() + 3500; clearTimeout(timer); void tick(); } },
         stop() { disposed = true; clearTimeout(timer); }
       };
     }
 
     /** srcdoc「→Ps / →Ai」→ 写发件箱；host 会顺手远程置入运行中的 PS/AI（用户不必开面板）。detail: { app, items:[…] } */
-    function requestAdobeBridgeReturn(current, detail, setFeedback) {
+    function requestAdobeBridgeReturn(current, detail, setFeedback, controlled = false) {
       const app = ADOBE_BRIDGE_APPS.includes(detail && detail.app) ? detail.app : 'photoshop';
       const label = ADOBE_BRIDGE_APP_LABELS[app];
       const items = Array.isArray(detail && detail.items) ? detail.items : [];
       setFeedback('正在把 ' + items.length + ' 张图片送回 ' + label + '…');
-      return adobeBridgeJson('/dsh-canvas/adobe-bridge/return', { cwd: current.cwd || '', project: current.project || '', app, items })
+      return adobeBridgeJson('/dsh-canvas/adobe-bridge/return', { cwd: current.cwd || '', project: current.project || '', app, items, ...(controlled ? { singleJob: true, sessionId: current.sessionId || '' } : {}) })
         .then((result) => {
           if (!result.ok || !result.data || !result.data.ok) throw new Error((result.data && result.data.error) || '写入发件箱失败');
           const d = result.data;
+          if (controlled) return d;
           const remote = d.remote || {};
           const originName = d.origin ? ((d.origin.layer && d.origin.layer.name) || (d.origin.document && d.origin.document.name) || '') : '';
           let tail;
@@ -88,7 +93,10 @@
           else tail = '在 ' + label + ' 面板点「置入」';
           setFeedback('✓ ' + tail + '（发件箱 #' + d.seq + '，' + (d.files || []).length + ' 个文件）');
         })
-        .catch((err) => setFeedback('⚠ 返回 ' + label + ' 失败：' + String((err && err.message) || err)));
+        .catch((err) => {
+          if (controlled) throw err;
+          setFeedback('⚠ 返回 ' + label + ' 失败：' + String((err && err.message) || err));
+        });
     }
 
     /** 顶栏「取 Ps 图层 / 取 Ai 对象」：远程让运行中的 PS/AI 把当前选区送进收件箱，轮询器随后自动上画布。 */
@@ -96,13 +104,74 @@
       const label = ADOBE_BRIDGE_APP_LABELS[app] || app;
       const what = app === 'photoshop' ? '图层' : '对象';
       setFeedback('正在从 ' + label + ' 取当前选中的' + what + '…');
-      return adobeBridgeJson('/dsh-canvas/adobe-bridge/pull', { cwd: current.cwd || '', project: current.project || '', sessionId: current.sessionId || '', app, merged: !!(opts && opts.merged), dpi: opts && opts.dpi })
+      return adobeBridgeJson('/dsh-canvas/adobe-bridge/pull', { cwd: current.cwd || '', project: current.project || '', sessionId: current.sessionId || '', app, merged: !!(opts && opts.merged), dpi: opts && opts.dpi, ...(opts?.controlled ? { singleJob: true } : {}) })
         .then((result) => {
           const d = result.data || {};
           if (!result.ok || !d.ok) throw new Error(d.error || '取回失败');
-          setFeedback('✓ 已从 ' + label + ' 取到 ' + d.count + ' 项' + what + '，几秒内出现在画布上');
+          if (opts?.controlled) return d;
+          setFeedback('✓ 已从 ' + label + ' 取到 ' + d.count + ' 项' + what + '，正在加入画布');
+          return d.count;
         })
-        .catch((err) => setFeedback('⚠ 从 ' + label + ' 取' + what + '失败：' + String((err && err.message) || err)));
+        .catch((err) => {
+          if (opts?.controlled) throw err;
+          setFeedback('⚠ 从 ' + label + ' 取' + what + '失败：' + String((err && err.message) || err));
+        });
+    }
+
+    // Chat may name selected elements, never paths, file content or arbitrary Adobe commands.
+    async function controlAdobe(app, direction, ids, env) {
+      if (!ADOBE_BRIDGE_APPS.includes(app) || !['pull', 'send'].includes(direction)) throw new Error('未知 Adobe 操作');
+      env.check();
+      if (!env.project?.project) throw new Error('请先打开画布项目');
+      const label = ADOBE_BRIDGE_APP_LABELS[app];
+      if (direction === 'send') {
+        if (!Array.isArray(ids) || !ids.length || ids.length > 50 || new Set(ids).size !== ids.length ||
+          ids.some(id => typeof id !== 'string' || !id)) throw new Error('请选择 1 至 50 张不同的画布图片');
+        const scene = env.scene();
+        const images = new Map((scene?.elements || []).filter(el => el?.type === 'image' && !el.isDeleted).map(el => [el.id, el]));
+        const items = ids.map(id => {
+          const el = images.get(id);
+          if (!el) throw new Error('画布选区已变化，请重新选择要发送的图片');
+          const custom = el.customData || {};
+          const sourcePath = String(custom.dshSourcePath || '');
+          const dataURL = sourcePath ? '' : scene.files?.[el.fileId]?.dataURL;
+          if (!sourcePath && !dataURL) throw new Error('所选图片没有可返回的数据');
+          return { elementId: id, fileId: el.fileId, name: custom.dshFileName || '画布图片-' + id.slice(-6) + '.png',
+            sourcePath, sourceKind: custom.dshSourceKind || 'image', dataURL, bridge: custom.dshBridge || null };
+        });
+        const result = await requestAdobeBridgeReturn(env.project, { app, items }, env.feedback, true);
+        env.check();
+        const placed = Number(result.remote?.placed || 0);
+        if (placed && placed !== items.length) throw new Error('置入数量与选区不一致，请先核对 ' + label + ' 文档');
+        env.feedback(placed ? '✓ 已在 ' + label + ' 置入 ' + placed + ' 项' :
+          '已加入发件箱，尚未置入。请确认 ' + label + ' 已打开文档并获授权，再在桥接面板点「置入」');
+        return { placed, queued: !placed };
+      }
+
+      const { count, jobId } = await pullFromAdobe(env.project, app, env.feedback, { controlled: true, dpi: app === 'illustrator' ? 150 : undefined });
+      env.check();
+      if (!jobId || !Number.isInteger(count) || count < 1) throw new Error('未取得有效的 Adobe 接收清单，请核对画布');
+      env.feedback('正在把 ' + count + ' 项 ' + label + ' 内容加入画布…');
+      env.collect();
+      const received = () => (env.scene()?.elements || []).filter(el => {
+        const bridge = el?.customData?.dshBridge;
+        return el?.type === 'image' && !el.isDeleted && bridge?.app === app && !bridge.derived && bridge.jobId === jobId;
+      }).map(el => el.id);
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        env.check();
+        const incoming = received();
+        if (incoming.length === count) {
+          const saved = await env.flush();
+          env.check();
+          const present = new Set(received());
+          if (saved?.stale || saved?.ok === false || incoming.some(id => !present.has(id))) throw new Error('画布内容已变化，未确认保存 Adobe 选区');
+          env.feedback('✓ 已从 ' + label + ' 取回并保存 ' + count + ' 项');
+          return { ids: incoming };
+        }
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      throw new Error('等待 Adobe 选区加入画布超时，请先核对画布，避免重复取回');
     }
 
     /** 「更多」菜单按需显示安装入口：查一次桥接状态，缺什么才显示对应按钮。

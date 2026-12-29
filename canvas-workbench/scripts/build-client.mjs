@@ -33,9 +33,15 @@ export async function buildClient() {
       for (const file of ['react-18.3.1.production.min.js', 'react-dom-18.3.1.production.min.js', 'excalidraw-0.17.6.production.min.js']) {
         vendors.push((await readFile(join(pluginRoot, 'vendor', file))).toString('base64'));
       }
-      const marker = '__DSH_CANVAS_VENDOR_BASE64__';
+      // Register the official zh-CN webpack chunk before the UMD runtime starts.
+      // It only queues JSON on self.webpackChunkExcalidrawLib, with no dependencies.
+      const locale = await readFile(join(pluginRoot, 'vendor', 'excalidraw-0.17.6.zh-CN.js'));
+      if (createHash('sha256').update(locale).digest('hex') !== '4365be364b0a27a4056f358f068928fa9bd2f74e292cfde75c244fe62c801aa3') {
+        throw new Error('Unexpected Excalidraw 0.17.6 zh-CN chunk. Check the pinned npm archive.');
+      }
+      const marker = '__DSH_CANVAS_VENDOR_BASE64__;';
       if (source.split(marker).length !== 2) throw new Error('Canvas vendor placeholder must occur exactly once');
-      source = source.replace(marker, JSON.stringify(vendors));
+      source = source.replace(marker, JSON.stringify(vendors) + ';\n    EXCALIDRAW_VENDOR_SCRIPTS.unshift("' + locale.toString('base64') + '");');
     }
     parts.push(source);
   }

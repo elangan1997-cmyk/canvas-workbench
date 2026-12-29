@@ -25,7 +25,10 @@ export function refineTextGeometry(blocks, lines, selections = [], { minLength =
     if (text.length < minLength) return block;
     const candidates = available.filter((line) => {
       const value = compact(line.text);
-      const nearby = Math.abs(line.y - block.y) <= Math.max(12, Math.min(Number(block.height || 0), Number(line.height || 0)) * .8);
+      // 模型偶尔把同一行复制到相隔近百像素的错误位置（P08 的“同一缸水”
+      // 和免责声明）。文本完全匹配时允许更远距离吸附到真实本地 OCR 行；
+      // 位置最终由 measured line 决定，不会把两行无关文字强行合并。
+      const nearby = Math.abs(line.y - block.y) <= Math.max(24, Math.min(Number(block.height || 0), Number(line.height || 0)) * 3);
       const matches = text.length < 3 ? value === text : value.includes(text) || similarLine(value, text);
       return nearby && matches && (text.length>3 || line.width>=block.width*.6 && line.height>=block.height*.6 && line.width<=block.width*1.25 && line.height<=block.height*1.25) && intersects({ ...block, y: line.y, height: line.height }, line);
     }).sort((a, b) => Number(!compact(a.text).includes(text)) - Number(!compact(b.text).includes(text)) || Math.abs(a.y - block.y) - Math.abs(b.y - block.y));

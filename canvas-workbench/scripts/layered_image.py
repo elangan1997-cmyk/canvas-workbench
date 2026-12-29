@@ -117,6 +117,18 @@ def render_text(spec):
     draw = ImageDraw.Draw(im)
     geo = b['geometry']
     anchor_x, anchor_y = geo['transform'][4:6]
+    # Render rotated text on its own padded tile before placing it. Drawing
+    # directly on the canvas clips the unrotated text at the right edge.
+    angle = float(b.get('rotation', 0))
+    if abs(angle)==90:
+        pad_x = max(8, math.ceil(font.getlength(str(b['text'])) + len(str(b['text']))*font_size*abs(b.get('tracking',0))/1000 + font_size*2))
+        pad_y = math.ceil(font_size*2 + len(str(b['text']).splitlines())*float(geo.get('leading',font_size*1.2)))
+        if (pad_x+pad_y)*pad_y>10000000:raise ValueError('旋转文字超出安全尺寸')
+        im=Image.new('RGBA',(pad_x+pad_y,pad_y*2))
+        draw=ImageDraw.Draw(im)
+        target_x,target_y=anchor_x,anchor_y
+        anchor_x=pad_y if b.get('textAlign') not in ('right','center') else pad_x if b.get('textAlign')=='right' else (pad_x+pad_y)//2
+        anchor_y=pad_y
     tracking = round(float(b.get('tracking', 0))) * font_size / 1000
     for i, line in enumerate(str(b['text']).replace('\r\n', '\n').replace('\r', '\n').split('\n')):
         advance = float(font.getlength(line)) + tracking * max(0, len(line) - 1)
@@ -129,7 +141,12 @@ def render_text(spec):
         else:
             draw.text((x, y), line, font=font, fill=b.get('color', '#111827'), anchor='ls')
     angle = float(b.get('rotation', 0))
-    if angle:
+    if abs(angle)==90:
+        dx,dy=(anchor_y,im.width-anchor_x) if angle<0 else (im.height-anchor_y,anchor_x)
+        tile=im.transpose(Image.Transpose.ROTATE_90 if angle<0 else Image.Transpose.ROTATE_270)
+        im=Image.new('RGBA',size)
+        im.alpha_composite(tile,(round(target_x-dx),round(target_y-dy)))
+    elif angle:
         im = im.rotate(-angle, resample=Image.Resampling.BICUBIC, center=(anchor_x, anchor_y))
     if im.getchannel('A').getbbox() is None:
         raise ValueError('文字位于画布外或没有可显示内容')

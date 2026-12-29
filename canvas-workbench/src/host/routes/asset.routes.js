@@ -10,6 +10,31 @@ import { MAX_IMAGE_BYTES, MAX_SOURCE_BYTES, extOf, isImagePath, isSourceImagePat
 import { decodeImageData, decodeSourceData, safeImageName } from '../../shared/utils/data-url.js';
 import { name } from '../plugin-meta.js';
 
+// The same local import route still accepts paths and legacy data URLs.
+function readPsdUpload(req, declaredSize) {
+  // Desktop forwards the body as data/end events without Content-Length.
+  const length = Number(declaredSize ?? req.headers['content-length']);
+  if (!Number.isSafeInteger(length) || length < 26 || length > MAX_SOURCE_BYTES) throw new Error('PSD 文件大小无效或超过 128MB');
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', chunk => {
+      size += chunk.length;
+      if (size <= length) chunks.push(chunk);
+      else reject(new Error('PSD 文件大小不符'));
+    });
+    req.on('error', reject);
+    req.on('end', () => {
+      if (size !== length) return reject(new Error('PSD 文件不完整'));
+      try {
+        const bytes = Buffer.concat(chunks, length);
+        if (bytes.toString('latin1', 0, 4) !== '8BPS') throw new Error('PSD 文件头无效');
+        resolve(bytes);
+      } catch (error) { reject(error); }
+    });
+  });
+}
+
 export function register(router, h) {
   const { ctx, documentPreviewPath, svgInlinePreviewPath, flattenRecycleBin, previewUrl, projectDirectory, psdPreviewPath, runProcess, writeManagedImage, writeManagedSource } = h;
   router.add({ method: 'GET', path: '/dsh-canvas/image', prefix: false }, async (req, res, { pathname, query, CORS, sameOriginRequest }) => {
@@ -69,12 +94,14 @@ export function register(router, h) {
 
   router.add({ method: 'POST', path: '/dsh-canvas/import-file', prefix: false }, async (req, res, { pathname, query, CORS, sameOriginRequest }) => {
           try {
-            const body = JSON.parse(await readBody(req) || '{}');
+            const binary = req.headers?.['content-type'] === 'application/octet-stream';
+            const body = binary ? JSON.parse(decodeURIComponent(req.headers['x-canvas-psd'] || '{}')) : JSON.parse(await readBody(req) || '{}');
             const projectDir = projectDirectory(body.cwd, body.project);
             if (!projectDir) throw new Error('当前聊天没有画布项目');
-            let sourcePath = normalizeLocalPath(body.sourcePath);
+            let sourcePath = binary ? '' : normalizeLocalPath(body.sourcePath);
             let sourceName = String(body.name || '').trim();
-            let bytes = null;
+            if (binary && extOf(sourceName) !== 'psd') throw new Error('仅支持 PSD 文件');
+            let bytes = binary ? await readPsdUpload(req, body.size) : null;
             if (sourcePath && isSourceImagePath(sourcePath)) {
               try {
                 const info = await stat(sourcePath);
@@ -116,7 +143,11 @@ export function register(router, h) {
                 const previousSize = Number(source.size || 0);
                 if (Math.abs(info.mtimeMs - previous) > 1 || (previousSize > 0 && info.size !== previousSize)) changed.push({ elementId: source.elementId, path, name: source.name || '', mtime: info.mtimeMs, size: info.size, url: previewUrl(path, info.mtimeMs), kind: sourceKindOf(path) });
               } catch (err) {
-                changed.push({ elementId: source.elementId, path, missing: true });
+                // Permission failures and transient I/O errors do not imply deletion.
+                if (err?.code !== 'ENOENT') continue;
+                // Disconnected volumes and missing parent folders are inconclusive.
+                const parent = await stat(dirname(path)).catch(() => null);
+                if (parent?.isDirectory()) changed.push({ elementId: source.elementId, path, missing: true });
               }
             }
             respond(res, 200, { ...CORS, 'content-type': 'application/json' }, JSON.stringify({ ok: true, changed }));

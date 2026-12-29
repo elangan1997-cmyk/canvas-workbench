@@ -1,3 +1,4 @@
+import { readVideoSettings } from '../services/video-settings.js';
 // v1.8 新增只读端点（执行文档 §5 §7 §20）：统一 Asset 视图、能力集、Python 工具清单。
 // 响应用 §28 统一形状 { ok, data } / { ok:false, error:{code,message} }。既有路由不受影响。
 import { readdir, stat } from 'node:fs/promises';
@@ -40,7 +41,10 @@ export function register(router, h) {
   router.add({ method: 'GET', path: '/dsh-canvas/capabilities', prefix: false }, async (req, res, { CORS }) => {
     let engine = null;
     try { engine = await imageEngineHealth(ctx); } catch {}
+    let remoteVideo = false;
+    try { remoteVideo = (await readVideoSettings()).models.length > 0; } catch {}
     const health = {
+      videoEngine: { ready: remoteVideo },
       capabilities: { webServer: true, subprocess: Boolean(ctx.get('subprocess')), llm: Boolean(ctx.get('llm')), attachments: Boolean(ctx.get('attachments')) },
       platform: platformCapabilities(),
       imageEngine: engine

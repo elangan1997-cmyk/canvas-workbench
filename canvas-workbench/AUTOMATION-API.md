@@ -4,6 +4,47 @@
 
 ## 在聊天中使用
 
+在 DSH 打开项目后，底部输入框和侧栏对话共用当前会话。可以直接说需求，也可以点「Agent 指令」或所选视频旁的「剪辑指令」填入示例。示例不会自动发送，也不会覆盖已有草稿。
+
+- “把剪辑《釉光入水》V2 的 1.8 秒送到图文，和对应分镜原图并排对比。”
+- “回到这张图的原片，停在当时的位置。”
+- “按分镜顺序选中每个镜头的最新版，剪成一条本地短片，字幕跟着旁白走。”
+- “取 PS 当前选中的图层，标成蓝色，再送到视频做参考图。”
+- “把选中的图在本地转成 SVG，保留原图。”
+
+### 让 Agent 配置模型
+
+左侧「模型」里选择图像、视频或音频，点「让 Agent 配置」会在空白聊天框填入请求。补充公开地址和模型 ID 后发送，也可以直接在聊天里说“帮我配置视频 API，地址是 https://gateway.example/v1/videos，模型是 video-demo”。请用服务商的实际信息替换示例。
+
+Agent 调用画布工具的 model_setup 后，当前会话会打开设置草稿。图像使用现有的图像引擎设置，视频和配音会新建模型草稿。核对服务地址、模型和协议，填写密钥后保存。配音还需要音色 ID。预填不会调用服务商。
+
+请勿把密钥发到聊天。含密钥的整段配置可在「粘贴 API 配置」中粘贴，点「填入设置」在本机识别。只提供密钥时，请补齐缺失的服务地址和模型 ID。
+
+### 实时画布控制
+
+`canvas_workbench` 的 `action="control"` 接受 1 至 12 个有序步骤。只在当前对话已打开的项目执行。以下请求先切到指定版本，再传回两张图对比。
+
+```json
+{
+  "action": "control",
+  "steps": [
+    {"op":"to_image","label":"剪辑 · 釉光入水","version":2,"times":[0.4,1.8]},
+    {"op":"compare"}
+  ]
+}
+```
+
+| 目的 | op | 用法 |
+| --- | --- | --- |
+| 读取和切换 | state、images、video、fit、light、dark、save | 返回当前选区和模式。查看完整项目用 inspect 或 video_load |
+| 图文和传送 | select_images、to_video、return_video、compare | 可给 element_ids，默认当前选区。单帧对比要求来源图仍在画布 |
+| 图文处理 | tag_images、sort_images、vectorize、image_preset | 标色用 color。排序用 order 和可选颜色范围，默认全部图片。矢量化可指定 vector_mode。只有用户明确要求修改全局生图设置时才传 ratio 或 count |
+| 取回和置入 | pull_ps、pull_ai、send_ps、send_ai | 仅操作明确指定的 Adobe 应用和选区。placed 是置入数量，queued 表示仍待处理 |
+| 视频与版本 | select_video、latest_shots、to_image、layout | 可指定有序 node_ids 或 label、version。seconds 单点定位，times 批量取帧。按分镜自动选取要求所有镜头均有可播放版本 |
+| 查看面板 | works、versions、voice、materials、jobs | 打开视图。换配音和重剪用 video_load、video_montage，图像任务用 submit |
+
+指定视频时先匹配完整标题和版号。同名多个结果可用选区或完整名称区分。当前项目内的操作可被停止，已完成的步骤会保留。遇到失败或超时先检查现有成果，不要重复执行整批。切换会话、关闭插件或重启都不会重放实时指令。它不能执行任意脚本、读取密钥、永久删除文件或绕过模型调用授权。
+
 - “把 `/绝对路径/商品图片` 中的图片批量抠图，完成后新建项目展示。”
 - “把这个文件夹的图片拆成可编辑 PSD 和 AI，保留原图坐标，整批最多允许 8 次图像请求。”
 - “先读取画布，把名为主图的那个对象向右移动 20，其余对象不动。”
@@ -86,6 +127,8 @@ action：`capabilities`、`inspect`、`plan`、`submit`、`status`、`list`、`c
 }
 ```
 
+`open_canvas` 默认 `false`；只有显式 `true` 或调用 `open` 才会在完成后自动展示结果项目，避免批量任务反复打开画布。
+
 `request_id` 是幂等编号：同会话、同编号、同参数重复提交返回原任务；同编号变更参数报错。未提供编号时，相同任务 30 秒内也去重。模型收到响应错误应先查 `list` / `status`，不能盲目重发。
 
 额度为**整批累计**，包含失败或未知请求，默认 0；显式 `allow_generation:true` 也必须设置正上限。恢复任务会读取所有子任务重新核算，不能通过重启或继续重置额度。未知结果默认不重发；核对后显式 `retry_unknown:true` 才允许重试。普通取消不删除结果。应用退出后未完成任务标为可恢复，不能承诺应用关闭期间仍在执行。
@@ -94,7 +137,7 @@ action：`capabilities`、`inspect`、`plan`、`submit`、`status`、`list`、`c
 
 2026-10-24 保存规则补充：画布内新建拆层任务默认跟随**当前聊天工作目录**，过程文件位于该工作区的 `outputs/图片拆层/<任务编号>/`，最终文件位于 `assets/`。面板会显示本任务工作区。自动打开过的测试/结果画布不会改变后续新拆层的保存根目录。任务创建后固定归属，切换工作区不会搬移正在运行或历史任务；旧任务仍可在清单中恢复。成功发布到 assets 后，过程目录不再保留第二份完整 PSD/AI/SVG，逐层素材仍保留用于续跑。HTTP 新建拆层时使用 `storageScope:"workspace"` 及 `sessionId`，以宿主当前会话工作目录为准；后续读写用返回的 `storageProject` 作为 `project`。
 
-默认独立新建项目并保存 `canvas.json`、`project.json`、`assets/`、`outputs/`；源图副本、哈希、模型原始分析、校准报告和中间素材保存在 `outputs/批处理过程` / `outputs/图片拆层`。原始输入不覆盖。后台逐文件隔离错误，成功文件立即落盘；一个文件失败不阻断剩余文件。
+默认追加到工作区共享的 `画布自动任务/` 项目并保存 `canvas.json`、`project.json`、`assets/`、`outputs/`；多个任务共用同一个画布项目，过程文件按 `job.id` 分目录，画布对象仍带 `dshAutomationJobId` 便于追踪。显式传 `output_project` 时才写入指定项目。源图副本、哈希、模型原始分析、校准报告和中间素材保存在 `outputs/批处理过程` / `outputs/图片拆层`。原始输入不覆盖。后台逐文件隔离错误，成功文件立即落盘；一个文件失败不阻断剩余文件。
 
 任务清单在 `~/.dsh/canvas-workbench/automation-jobs/`，包含状态、结果、累计请求数及选定模型，不写密钥。状态可能为 `queued`、`running`、`cancelling`、`completed`、`partial`、`needs_review`、`failed`、`cancelled`、`interrupted`。部分格式导出失败后继续只重试缺失格式，不重复买素材或重建已成功 PSD。
 
@@ -140,3 +183,110 @@ node tests/integration/verify-layered-adobe.mjs <task.json> <独立证据目录>
 对已通过纯栅格合成还原、但独立层未通过的绘画任务，可显式调用 `export` 并传入 `format:"psd",draft:true` 导出“未完成草稿”；文件名、任务状态和导出记录标注草稿及问题。草稿导出再次验证合成与原图一致，不增加图像请求，不把任务标为完成，也不替代质量门禁。界面提供“导出未完成的 PSD 草稿”。
 
 导出缓存包含每个实际图层素材的内容哈希；即使两次合成图像相同，只要图层归属变化也会重建文件，避免复用旧的可编辑图层。
+
+## 视频分镜
+
+在当前会话绑定的画布项目中调用 canvas_workbench。先 video_load 取得 board、revision、selectedImages。用 inspect 读取未选中的其他图。用 video_save 和 base_revision 提交完整分镜，然后用新的 revision 调用 video_render。只按项目元素 ID 寻址。发生版本冲突时重新读取并核对差异。用法如下。
+
+```json
+{"action":"video_load"}
+{"action":"video_save","base_revision":0,"board":{"ratio":"1:1","shots":[{"id":"shot-1","elementId":"替换为画布图片 ID","motion":"push","duration":3,"prompt":"产品开场，缓推"}]}}
+{"action":"video_render","base_revision":123}
+```
+
+示例中的 0、123 分别替换为最近一次读取、写入的 revision。最多 30 镜，duration 为 0.5 到 15 秒，motion 取 still、push、pull、left、right。prompt 是镜头备注。画幅支持 16:9、9:16、1:1，输出本地无声 MP4。对话保留原有的 DSH 模型和工具配置。
+
+客户端使用 POST /dsh-canvas/video-board，请求体为当前 cwd、project、action，写入附带 board、revision，导出或定位附带 revision。action 可取 load、save、render、reveal。
+
+### 通过 Agent 修改视频连线画布
+
+`video_load` 会一并返回已保存的 `board.graph`。只改镜头时，`video_save` 传完整的 `ratio` 和 `shots` 即可，**省略 graph 会保留所有原有节点和连线**。编辑节点时，请先读取最新分镜，沿用原有 ID，并随同镜头一起提交完整的 `graph.nodes` 和 `graph.edges`。只有用户要求清空连线画布时才传两个空数组。遇到版本冲突请重新读取并核对变化。
+
+示例为全新项目的无图分镜草稿，将文字要求连接到智能分镜。已有项目请沿用读取到的画幅、镜头列表、节点和连线，填入当前的 `base_revision`。
+
+```json
+{
+  "action": "video_save",
+  "base_revision": 0,
+  "board": {
+    "ratio": "9:16",
+    "shots": [],
+    "graph": {
+      "nodes": [
+        {"id":"idea","type":"prompt","x":0,"y":0,"content":"展示从拉坯到上釉的过程"},
+        {"id":"plan","type":"storyboard","x":320,"y":0,"count":2,"drafts":["泥坯在转盘上成型，俯拍","侧光下釉面流动，缓慢推近"]}
+      ],
+      "edges": [{"id":"idea-plan","from":"idea","to":"plan"}]
+    }
+  }
+}
+```
+
+- 每个节点需提供 `id`、`type`、`x` 和 `y`。可选字段有 `label`、`content`、`shotId`、`sourceKey`、`count`、`time`、`duration`、`motion`、`ratio`。视频素材沿用项目中已有的 `mediaId`，成片的 `output` 只保留项目导出的文件名。
+- `image` 可带一组不重复的 `elementIds`，最多 30 张，`elementId` 指向当前图片。`storyboard.drafts` 可带最多 30 条镜头文案，每条最多 2000 字符。
+- 最多 200 个节点、400 条有向连线。通过 `capabilities` 的 `video.graph.targets` 查询各类节点的可接目标。一个图片节点最多有一个上游，一个项目只设一个主分镜和一个主视频输出。单图分支的 output 节点设置 `sourceKey` 为 `branch`，可独立连接参考图，渲染不改主分镜。重复连线、循环连线和失效端点会被拒绝。
+- 节点内容仅作为草稿数据。保存不会运行生成模型、向外发送素材、打开文件或自动导出。用户明确要求出片后，用 `video_render` 根据已绑定图片的 `shots` 在本地导出无声 MP4。只有文案的草稿需先配上画布图片。
+
+### 多选视频让 Agent 剪片
+
+在视频画布按顺序勾选 2 至 12 段。通过 `video_load` 获取有序的 `selectedVideos`，按顺序提供每镜一句中文旁白。此时 `selectedVideo` 为 null。选区仅对当前会话、项目和版本有效，十分钟后需重新绑定。切换顺序或素材时先重新核对，避免旧指令剪错片。
+
+```json
+{"action":"video_montage","base_revision":123,"node_ids":["close","wide"],"montage":{"title":"釉光入水","transition":"dissolve","transition_seconds":0.42,"style":"cinema","narration":["光滑过蓝色的釉面。","水里映出一只瓶。"],"voice":true,"subtitles":true,"original_audio":"duck"}}
+```
+
+转场选项有 dissolve、fade、wipe、cut。短镜头自动限制重叠帧数。原声可用 duck 降低、keep 保留或 mute 静音。voice 开启合成配音，subtitles 用同一文案烧录字幕并导出同名 SRT。关闭两项即可只剪画面和原声。配音按实际长度对齐，长句可使镜头减速，过长则返回需修改的镜号。渲染期间可从分镜服务读取 activity、临时结果节点和有序来源，成功后一次性保存新节点和真实连线。原片仍可用于重剪。
+
+#### 读取画布音色并换声
+
+选中视频后执行 `video_load`。返回的 `selectedSpeech` 包含 `id`、`version`、`voice` 和数值型 `speed`（0.5 至 2）。`speechSource` 依次取画布当前选择 `canvas`、选中剪辑原参数 `montage` 或设置默认值 `default`。若用户指定「刚才试听的声音」，请确认来源为 `canvas`。需要按要求另选时只用 `voiceModels` 返回的模型版本及音色。旧版带配音的剪辑按本机 Tingting 原速读取。
+
+以 `voiceEdit` 为调用模板。已有剪辑仅换声音时不要传 `narration`，普通单段素材则传 `node_id` 并补一条旁白，多段素材使用有序的 `node_ids` 并为每镜补一句。下面示例中的音色名称须以本机实际返回值为准。
+
+```json
+{"action":"video_montage","base_revision":124,"node_id":"montage-id","montage":{"voice":true,"subtitles":true,"speech":{"id":"local","version":"local","voice":"Reed (中文（中国大陆）)","speed":0.9}}}
+```
+
+API 合成只发送旁白文案和模型、音色、语速、音频格式。用户同意发送及可能计费后方可传顶层 `allow_remote:true`。试听授权只针对单次试听。模型已变更请重新读取，不自动重试收费操作。不要在工具参数、会话或画布写入 API Key 和服务地址。
+
+#### 识别当前视频版本
+
+画布把同组版本叠在一张卡片内。切换卡片上的版本会更新当前会话的选区，无需写入分镜。即使 `revision` 没变，也应在接到修改指令后重新读取 `video_load` 核对选区。返回的 `board.graph` 保留所有版本，连线仍指向真实源节点。保存时请保留未展示的节点与连线。
+
+`video_load.selectedVideos` 每个可识别的镜头、合片、后期或剪辑节点带有 `version`，包含 `name`、`number`、`change`、`latest` 和 `latestNodeId`。单选时也可从 `selectedVideo.version` 读取。例如剪辑 V2 处于选中状态时，`latest` 可以为 false。操作用户选中的 `nodeId`，不要根据同名片名、最新节点或剪辑顺序代替它。V 编号仅在同组有意义，和提交时的项目 `base_revision` 相互独立。
+
+#### 修改已有剪辑
+
+单选剪辑成片时，`video_load.selectedVideo.currentMontage` 返回原始顺序 ids 和编辑参数 spec。再次执行 `video_montage` 时传入这一版的 `node_id`，省略 `node_ids`。只传变更项，narration 按整组替换。系统重新校验原片连线，使用原始素材生成独立版本。删除原片或断开连线后，请手动选回源片。
+
+```json
+{"action":"video_montage","base_revision":124,"node_id":"montage-id","montage":{"narration":["光滑过蓝色的釉面。","一只花瓶，两道蓝。"]}}
+```
+
+### 选中视频进行 Remotion 后期
+
+先以 `video_load` 核对 `selectedVideo` 的节点 ID、片名和秒数。若用户说选中视频但没有选区，请先确认素材。后期专用的 `videoPost` 提供样式、时间单位和示例。使用已选视频和本次返回的版本直接执行下面的请求，数字和 ID 以实际回执为准。
+
+```json
+{"action":"video_post","base_revision":123,"node_id":"film-id","post":{"title":"釉光入水","style":"cinema","overlays":[{"type":"danmaku","text":"这道光，像水一样","lane":0,"start":0,"end":4},{"type":"caption","text":"水静下来，蓝才显出来","start":2,"end":4}]}}
+```
+
+`post` 接受 title、subtitle、style（cinema / clean / pop）、mute、trim_start、trim_end 和 overlays。时间为秒，文字起止从裁切后片头算。type 还支持 label，颜色可用 #RRGGBB，弹幕 lane 可选 0 到 4。选中后期节点再改，沿用 currentPost 未改字段并从原片重做。overlays 整组替换，传空数组可清除全部叠加文字。保留原节点、旧版本和原片连线。项目不接受脚本、外部素材 URL 或任意文件路径。
+
+### 通过 Agent 生成并合成多镜视频
+
+`video_load.videoModels` 给出默认模型及各配置的 id、version、分辨率和时长列表，不含地址和密钥。video_prepare、video_model 可以传 model_id、model_version 和 resolution，时长由对应镜头或输出节点的 duration 决定。使用 local 时省略版本和分辨率。选用 API 时需用户明确同意向指定服务发送首帧与提示词并使用额度，确认后才可同时传 allow_generation=true 和 allow_remote=true。配置已变动时需重新读取并确认。出现超时不要盲目重试。
+
+
+在同一项目依次调用 `canvas_workbench`。需要明确绑定时，用上一步返回的 `project` 填写 `source_project`。把最新 `revision` 作为下一步的 `base_revision`。不并发写同一分镜。读取后若有旧项目或其他操作刚保存了画布，先核对变更再继续。
+
+| 操作 | 需要提供的内容 | 结果 |
+| --- | --- | --- |
+| `video_load` | 当前项目 | 可用图片、已保存的分镜和节点 |
+| `video_prepare` | 创意 `prompt`、带 `ratio` 和 `shots` 的 `board`、按镜顺序的 `motion_prompts`。每镜必须提供参考图 `elementId`、首帧描述 `prompt`、`id`、`duration` 和 `motion`。省略 graph | 为新分镜建图并返回节点 ID，不提交生成 |
+| `video_frame` | `node_id` 为返回的 edit 节点，如 `edit-1`，需授权 `allow_generation=true` 和 `max_image_requests=1` | Codex 生图并绑定到图文画布、首帧节点和对应镜头 |
+| `video_model` | `node_id` 为具备一张首帧和运动提示词的 output 节点，如 `out-1`，需授权 `allow_generation=true` | 按节点运行 [本机或 API 模型](../docs/LOCAL-VIDEO-MODEL.md)，将原片回填到对应节点 |
+| `video_variant` | 已完成模型视频的 `node_id` 和新的运动 `prompt` | 沿用首帧，在下方连好新分支。只保存草稿，把新返回的 `nodeId` 交给 `video_model` 即可单独生成这条分支 |
+| `video_join` | `node_ids` 为按播放顺序排列的 2 至 30 个不同 output 节点，如 `["out-1","out-2"]`，须为本项目同画幅 MP4 | 在 outputs 下生成无声成片，新增可播放的视频节点。素材与顺序不变时复用成片 |
+
+镜头文字用于画面描述，运动提示词描述镜头和主体动作。首帧和模型步骤按镜逐次运行，仅在用户明确要求时提交。断点续做先查节点上的 `elementId`、`mediaId`、`output`，保留已有输出。生成期间如版本冲突，按报错内的结果 ID 找回素材，避免重复提交。单独的 `video_render` 只从静态图片生成运镜预览。

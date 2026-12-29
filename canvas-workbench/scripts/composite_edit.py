@@ -116,9 +116,13 @@ def main():
         feather_radius = max(6, min(24, round(min(source.size) * 0.008)))
         feather_kernel = feather_radius * 2 + 1
         expanded = core.filter(ImageFilter.MaxFilter(feather_kernel))
-        feather = expanded.filter(ImageFilter.GaussianBlur(max(3.0, feather_radius * 0.72)))
-        # GaussianBlur has a soft tail; clip it back to the geometric ring so
-        # no generated pixels are ever written outside the declared feather.
+        # Blurring the outer boundary and clipping it there used to leave a
+        # ~50% opacity step. Centre the transition inside the ring, then ease
+        # to zero at the limit. Keep the same hard bound and untouched core.
+        half = feather_radius // 2
+        middle = core.filter(ImageFilter.MaxFilter(half * 2 + 1))
+        feather = middle.filter(ImageFilter.BoxBlur(feather_radius - half))
+        feather = feather.point(lambda v: round(v * (v / 255) * (3 - 2 * v / 255)))
         feather = ImageChops.multiply(feather, expanded)
         if crop:
             # Never let the feather reach outside the window the model saw.
@@ -136,7 +140,11 @@ def main():
         result = generated
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    result.convert("RGB").save(args.output, format="PNG", optimize=True)
+    # An RGB conversion would flatten even the *unselected* transparent
+    # background of a cutout. Keep alpha if the composite still needs it.
+    if result.getchannel("A").getextrema()[0] == 255:
+        result = result.convert("RGB")
+    result.save(args.output, format="PNG", optimize=True)
 
 
 if __name__ == "__main__":

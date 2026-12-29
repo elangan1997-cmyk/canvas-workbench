@@ -119,6 +119,31 @@ print(json.dumps({'max_outside_change': maxo, 'core': core, 'core_src': core_src
   // 源图本身有垂直渐变（seam_src 为基准），色调匹配后核心/外侧带差应回到基准附近
   assert.ok(Math.abs(m.seam_tone - m.seam_src) < 6, `色调匹配后边界带差应接近源图基准（|${m.seam_tone} - ${m.seam_src}| < 6）`);
   assert.ok(Math.abs(m.seam_notone - m.seam_src) > 12, `对照组应保留明显带差（|${m.seam_notone} - ${m.seam_src}| > 12）`);
+  // Hard-edged matte with alpha catches both an abrupt outer step and
+  // accidental background flattening outside the edited part of a cutout.
+  py(`
+import json
+from PIL import Image, ImageDraw
+Image.new("RGBA",(160,100),(0,0,0,0)).save("cutout.png")
+Image.new("RGBA",(160,100),(255,255,255,255)).save("white.png")
+mask = Image.new("RGBA",(160,100),(0,0,0,255))
+ImageDraw.Draw(mask).rectangle((50,20,110,80),fill=(0,0,0,0))
+mask.save("zone.png")
+print(json.dumps(True))
+`);
+  run('composite_edit.py', ['--source','cutout.png','--mask','zone.png','--generated','white.png','--output','blend.png']
+    .map(a => a.endsWith('.png') ? join(work, a) : a));
+  const ramp = py(`
+import json
+from PIL import Image
+alpha = Image.open("blend.png").convert("RGBA").getchannel("A")
+print(json.dumps([alpha.getpixel((x,50)) for x in range(43,51)]))
+`);
+  assert.equal(ramp[0], 0);
+  assert.ok(ramp[1] < 25, 'outer edge should have low opacity');
+  assert.ok(ramp.every((v, i) => i === 0 || v >= ramp[i-1]));
+  assert.equal(ramp.at(-1), 255);
+  console.log('alpha:', ramp.join(' → '));
   console.log('erase pipeline: PASS');
 } finally {
   await rm(work, { recursive: true, force: true });

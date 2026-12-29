@@ -1,5 +1,6 @@
 // 图像引擎门面（v1.8 Phase 3）：保持 lib/image-engine.js 的函数签名与行为不变，
 // 内部改为经 Provider Registry 分派。新增视频/其它 Provider 时只动 registry，不改这里。
+import { setTimeout as delay } from 'node:timers/promises';
 import { dshCodexProvider } from './image/dsh-codex.provider.js';
 import { openAICompatibleProvider, testImageApiConnection } from './image/openai-compatible.provider.js';
 import { createProviderRegistry } from './registry.js';
@@ -85,34 +86,42 @@ export async function generateImage({ ctx, image, mask, prompt, engine, signal, 
   return { engine: selected, bytes: Array.isArray(buffers) ? buffers[0] : buffers };
 }
 
+// The placeholder and the image request must agree even when the composer is in auto mode.
+export function requestedChatImageSize(settings, prompt, userMessages = []) {
+  return settings.imageSize && settings.imageSize !== 'auto'
+    ? settings.imageSize : imageSizeFromPrompt(String(prompt || '').trim()) || imageSizeFromUserMessages(userMessages);
+}
+
 /** Generate or edit an image for the chat imagegen tool using the same route selected by the canvas. */
-export async function generateChatImage({ ctx, images = [], prompt, engine, signal, userMessages = [] }) {
-  const settings = await readImageEngineSettings();
+export async function generateChatImage({ ctx, images = [], prompt, engine, signal, userMessages = [], settingsOverride, onImage }) {
+  const settings = settingsOverride || await readImageEngineSettings();
   const selected = normalizeImageEngine(engine || settings.engine);
   const inputs = images.map((item) => Buffer.from(item || [])).filter((item) => item.length);
   if (!String(prompt || '').trim()) throw new Error('图片生成提示词不能为空');
   const provider = imageProviders.require(selected);
   const trimmed = String(prompt).trim();
-  const requestedSize = settings.imageSize && settings.imageSize !== 'auto'
-    ? settings.imageSize : imageSizeFromPrompt(trimmed) || imageSizeFromUserMessages(userMessages);
-  const effectiveSettings = requestedSize ? { ...settings, imageSize: requestedSize } : settings;
+  const requestedSize = requestedChatImageSize(settings, trimmed, userMessages);
+  const effectiveSettings = { ...settings, imageCount: 1, ...(requestedSize ? { imageSize: requestedSize } : {}) };
   const ratioHint = requestedSize ? ratioHintFor(requestedSize) : '';
   const effectivePrompt = ratioHint ? trimmed + '\n\n' + ratioHint : trimmed;
   // 数量统一在这里串行逐张:API 的 n 参数与并行请求实测都会被网关忽略/限流
   // (429 / n>1 只回一张),串行+间隔最稳,且占位数与产出张数严格一致。
   const count = normalizeImageCount(settings.imageCount);
   const outputs = [];
-  for (let index = 0; index < count; index += 1) {
-    if (index > 0) await new Promise((resolve) => setTimeout(resolve, 1200));
+  // 每次请求只要一张，兼容网关意外返回多张的情况，不超出本轮总数。
+  while (outputs.length < count) {
+    signal?.throwIfAborted?.();
+    if (outputs.length) await delay(1200, undefined, { signal });
     const produced = await provider.generate({ ctx, images: inputs, prompt: effectivePrompt, settings: effectiveSettings, signal, sizeOnEdit: true });
-    outputs.push(...(Array.isArray(produced) && produced.length ? produced : [produced]));
-  }
-  // 比例兜底:网关对非标 size 静默忽略、codex 上游恒 auto——显式选了比例时
-  // 生成后统一裁到精确比例(给对比例时为无操作)。画布编辑/智能擦除走
-  // generateImage,不经过这里,输出跟随原图。
-  if (requestedSize) {
-    const cropped = await Promise.all(outputs.map((buffer) => cropToRatio(ctx, buffer, requestedSize)));
-    return { engine: selected, bytes: cropped[0], images: cropped };
+    const imagesOut = Array.isArray(produced) ? produced : [produced];
+    if (!imagesOut.length) throw new Error('图像引擎未返回图片');
+    for (const buffer of imagesOut) {
+      if (!buffer?.length) throw new Error('图像引擎返回了空图片');
+      const bytes = requestedSize ? await cropToRatio(ctx, buffer, requestedSize) : buffer;
+      outputs.push(bytes);
+      if (onImage) await onImage(bytes, outputs.length, count);
+      if (outputs.length === count) break;
+    }
   }
   return { engine: selected, bytes: outputs[0], images: outputs };
 }
