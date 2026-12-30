@@ -1,141 +1,82 @@
-# Canvas Workbench · DSH 图文与视频画布
+# Canvas Workbench · DSH 画布插件
 
-**简体中文** | [English summary](#english-summary) · 完整文档见 [GitHub README](https://github.com/elangan1997-cmyk/canvas-workbench)
+在 DeepSeek Harness（DSH）里并排比较设计稿、批量处理 PSD、与 Photoshop 或 Illustrator 往返，再把选中的图片做成短片。第一次使用可以先导入本地文件，不需要填写生成 API 密钥。
 
-把产品图放进 DeepSeek Harness，选中它，再告诉 Agent 要做哪几款海报。成稿会逐张回到画布，可以边看边选。需要继续修图时，把选区送到 Photoshop 或 Illustrator。做短片时，把选中的图送到视频画布，接上提示词、分镜和输出节点。
+[中文上手教程](https://github.com/elangan1997-cmyk/canvas-workbench#readme) · [English guide](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/README.en.md) · [更新记录](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/CHANGELOG.md)
 
-**[npm 版 1.9.65](https://www.npmjs.com/package/canvas-workbench/v/1.9.65)** · [视频画布操作](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/canvas-workbench/src/client/features/video-generation/README.md) · [模型与本机渲染](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/docs/LOCAL-VIDEO-MODEL.md)
+![Canvas Workbench 中的三款气泡水海报，图文与视频共用一个项目](https://raw.githubusercontent.com/elangan1997-cmyk/canvas-workbench/v1.9.66/docs/quickstart/canvas.png)
 
-打开「设计模式」，新建项目后导入图片或 PSD。左侧「模型」里可分别连接图像、视频和音频服务，也可以让 Agent 协助填写服务信息。密钥只在本机填写。制作视频时，在画布的生成节点选择模型、分辨率和时长。
+## 安装到你正在用的 DSH
 
-插件不收订阅费，外部服务按所选模型和账户计费。连接远程模型之前，请确认允许发送相应的素材。
+**桌面版推荐用插件市场。** 在 DSH 的插件市场搜索 `canvas-workbench`，安装后完全退出并重新打开 DSH。打开一个会话，点击输入框上方的「设计模式」。看到「选择设计文件」或已有项目，就可以开始工作了。
 
-- **一张参考图，多版提案**　让 Agent 每次都引用原图，用选区限定要处理的素材。画布支持批量导入 PSD 预览，展开对话时保留当前视图。
-- **改稿和交付**　识别文字后核对内容与位置，再导出 PSD、AI 或 SVG。图层、抠图和背景恢复取决于原图。与 Adobe 应用往返需要本机安装对应软件。
-- **从图到视频**　连线、切换版本、传送素材。运镜和拼接使用本机工具，生成视频与配音需单独配置模型。把密钥填在本机设置里，不要发到聊天中。
+<details>
+<summary>已安装 dsh 命令行？选择对应的安装命令</summary>
 
-### 你可能在找它(Looking for one of these?)
+先启动一次目标环境，让 DSH 建好配置。退出目标应用或停止 Web 服务，再选择下方对应的一条命令。
 
-- 「**本地生图工具 / 零订阅 AI 设计 / 不想交订阅费的 AI 设计**」→ 开自己的 API(任意 OpenAI 兼容接口,国内大模型/企业网关直连),本地零订阅
-- 「**批量生图 / 抽卡 / 一次生成多张**挑图」→ 数量 ×2/×4/×8,画布占位逐张原位替换
-- 「AI 生图**比例控制 / 9:16 竖版 / 16:9 / 21:9 电影感**」→ 输入区 13 档比例,生成后精确裁切
-- 「DSH **聊天生成的图自动放到画布 / 自动上画布**」→ 生成中占位 → 完成原位替换,全自动
-- 「**DSH / DeepSeek Harness 画布插件**、无限画布、白板、设计模式」→ 对话旁的无限设计画布
-- 「DSH 里怎么**修图 / 改图 / P 图 / 去背景 / 抠图 / 擦除**」→ 画布内图片工具,选中即用
-- 「**AI 生成的图片**保存到哪、怎么管理、DSH 生成图归档」→ 自动归档 + 全局找回 + 一键上画布
-- 「DSH 图片**转 PSD / 导出分层 / 文字识别 / 文字重建 / 转矢量 / OCR**」→ 本地图片处理工具链
-- 「DSH 和 **Photoshop / Illustrator 联动 / 图层互传 / PS 桥接**」→ Adobe 双向桥接
-- 「DSH **素材库 / 素材管理 / 设计素材**」→ 带颜色标签的本机素材库
-- *DSH canvas plugin · local AI design workstation · infinite canvas · image editing · background removal · PSD export · Photoshop bridge · designer workbench*
+**DSH 桌面版**
 
----
+```sh
+dsh plugin --profile desktop add canvas-workbench
+```
 
-## 设计师能做什么
-
-### 图片拆层与后台批处理
-
-- 图片按实际内容拆成完整照片、透明主体、可编辑文字、独立形状和背景；支持 PSD、原生 AI、SVG。AI 需安装 Illustrator。
-- 一键完成分析、校准、提取、导出与上画布；按当前聊天工作目录保存，关闭窗口后可恢复。模型识别或复杂隐藏区域仍可能需要核对。
-- 当前聊天 Agent 可使用正式工具 `canvas_workbench` 操作指定对象，或传入文件夹批量抠图、拆 PSD/AI、局部编辑，完成后自动建立项目展示。见 [API 与用法](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/canvas-workbench/AUTOMATION-API.md)。
-- 分析使用当前聊天模型；图像重建使用工作台所选引擎，dsh-codex 默认 Image 2.5。整批额度、未知结果和失败恢复均受持久任务管理。
-- Windows 版程序已在 Wine 下完成安装、文件处理与画布交互回归。原生 Windows 桌面、Adobe 实际联动和中文系统语音仍需真机验证。
-
-### 🖼 对话旁的无限画布
-- 输入框上方一键切换**设计模式**,左侧对话、右侧画布并排工作。
-- 画布基于 Excalidraw:白板级自由排版,支持多项目、快照、撤销重做。
-- 画布上的内容就是本地项目文件,断电不丢,跟项目走。
-
-### 🤖 聊天生图全自动上画布
-设计模式开启时,聊天里每一次生图都会:
-- **先占位**:画布立即出现"生成中"占位卡(智能擦除同款动画),批量时标注 ×N;
-- **完成即替换**:每张成图**原位替换**对应占位,同一批规格完全一致;
-- **任何渠道都认**:agent 换工具、换通道(包括重试成功)写出的图,同样自动归档上画布;
-- **失败有兜底**:替换失败立即按视野放置;新图上画布后残留的失败占位**自动清除**,删除过的不复活;
-- **绝不重复**:文件名主干疑似比对 + **md5 字节级确认**,同名新生成放行、同一张图不重复;
-- **可关可调**:批量抽卡建议开启;不想要时在左侧「模型 → 图像」关闭,回到手动「加入画布」。
-
-### 📐 生图比例与数量
-聊天输入区、设计模式开关旁的比例芯片,点开是完整选择面板:
-- **13 档比例**:1:1、3:2/2:3、4:3/3:4、16:9/9:16、21:9/9:21、2:1/1:2、5:4/4:5 + 自动档;
-- **数量 ×1/×2/×4/×8**:串行逐张生成,占位与产出严格一一对应,适合抽卡;
-- **两个引擎都生效**:API 引擎自动映射网关标准尺寸 + 生成后精确裁切;dsh-codex 提示词构图 + 裁切双保险;
-- 聊天里发起的**编辑也认比例**;画布编辑/智能擦除始终跟随原图。
-
-### 📥 生成图不丢、随手可用
-- 聊天生成的每张图**自动归档**到项目的 `DSH聊天生成图片/会话/日期/` 目录,永远有落盘原图。
-- **「加入画布」入口全覆盖**:聊天图片输出卡、新版桌面原生缩略图带、文件卡片「打开方式」菜单里都有;聊天附件图同样一键上画布。
-- **复制即原图**:画布上复制图片得到**原图字节**(不是渲染截图),贴到哪里都不降质。
-- 历史会话里的图按文件名全局找回,旧图引用不再裂图。
-
-### ✏️ 画布内直接改图
-选中画布上的图,不离开 DSH 完成:
-- **编辑图片**:提示词改图(可框选区域,未选区域保持不变),改完原位替换;
-- **智能擦除**:涂抹要擦掉的部分,原生分辨率重绘;**蒙版必然送达模型**(无 mask 参数的引擎自动烘焙选区标记),紧邻元素不误伤;
-- **去背景**:一键抠图,透明背景,默认 BiRefNet-lite;
-- **文字识别(OCR)**:返回结构化 JSON(文字/位置/颜色/字号/字体);
-- **转矢量**:位图转 SVG 线稿;**导出 PSD**:按图层/文字分层落盘;
-- 连续编辑以原图母版合成,多次蒙版不叠加、不糊图。
-
-### ✍️ 文字重建:图片上的字变成可编辑文字
-- 识别海报/包装上的文字后,用**免费商用字体**(阿里巴巴普惠体、思源黑体等)**重建为可编辑的 PSD / AI / SVG**——文字是活的,不是贴图。
-- 可直接生成原生 Illustrator 文档(.ai)并自动回到画布(Windows 走 COM 驱动)。
-
-### 🗂 素材库
-- 画布右侧素材侧栏:Mac 式七色标签、多选批量、按类型/时间/尺寸/大小/名称排序。
-- 画布 ↔ 素材库**双向拖拽**;素材集中存在本机,跨项目复用。
-
-### 🔁 Photoshop / Illustrator 双向桥接
-- 画布点**「取 Ps 图层」「取 Ai 对象」**:把 PS/AI 里选中的图层直接拉进画布(约 2 秒)。
-- 画布选中图点**「→Ps」「→Ai」**:改完按格式归位,像素级对齐(PS 2025 / AI 2026 真机验收)。
-- Adobe 桥接通过本地目录交换文件，Windows 端使用 COM 自动化。实际可用性取决于应用版本和本机权限。
-
-## 安装
-
-**插件市场**(推荐):DSH 设置 → 插件 → 市场,搜索 `canvas-workbench`,点安装。
-
-**命令行**:
+**DSH Web 版**
 
 ```sh
 dsh plugin --profile web add canvas-workbench
 ```
 
-中国大陆网络:插件管理器会自动回退到 registry.npmmirror.com 镜像,无需额外配置。
+安装完成后重新启动对应环境。桌面与 Web 的插件配置彼此独立。在普通项目目录运行 `npm install` 不会把插件注册到 DSH 桌面。
 
-已安装的用户可以在画布的「更多 → 检查更新」中检查版本。市场与镜像的同步时间可能不同。
+</details>
 
-## 图片引擎(带什么 API 都行)
+## 已经装过，怎么更新？
 
-画布左侧「模型 → 图像」,两条路线自由切换,不锁定任何厂商:
+在画布右上角点「…」→「检查更新」。如果已经显示「更新到…」，可直接选择该项。更新完成后完全退出并重新启动 DSH。通过源码同步安装的副本，请继续使用[源码同步脚本](https://github.com/elangan1997-cmyk/canvas-workbench#从源码安装和开发)。
 
-| 引擎 | 适合 | 说明 |
-|---|---|---|
-| `API` | **任何 OpenAI 兼容图片接口** | 国内大模型 API、企业网关、自建服务直连;密钥只存本机 |
-| `dsh-codex` | 已有 ChatGPT 订阅 | 与 [dsh-codex](https://www.npmjs.com/package/dsh-codex) 插件共用 OAuth 与订阅额度;未安装时自动装**与当前内核兼容的最新版**(0.2.0 正式桌面 → 0.3.2),走其代理设置,国内网络可用 |
+**1.9.66 只更新说明和上手教程。** 已在使用 1.9.65 的用户可以直接阅读新教程，原有项目和模型设置无需调整。
 
-另有**本地工具链完全不依赖任何 API**:去背景、OCR、转矢量、PSD 导出、文字重建全部在本机 Python 环境运行,断网可用、零调用成本(缺库自动自举隔离运行时)。
+## 第一次用，先做一条 3 秒短片
 
-引擎不会静默切换,状态面板实时显示安装/登录/凭据状态;你选的引擎/比例/数量升级也不丢(覆盖前自动留备份)。
+1. 下载[甜橙练习稿](https://raw.githubusercontent.com/elangan1997-cmyk/canvas-workbench/v1.9.66/docs/quickstart/orange.png)，也可以使用自己的 PNG 或 JPEG。
+2. 打开「设计模式」→「选择设计文件」，选图、填写项目名，点「创建并导入」。
+3. 选中图片，点左侧「送视频」，再点「参考图」卡片上的「做视频」。
+4. 选择「本地运镜 · 无需 API」、9:16、3 秒和「推进」。点「本地导出」，在「作品」或项目的 `outputs` 文件夹里查看 MP4。
 
-## 视频与音频
+本地运镜通过 FFmpeg 平移或缩放静态图片，输出无声视频。[查看样片](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.66/docs/quickstart/orange-demo.mp4?raw=true) · [查看分镜和视频节点操作](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/canvas-workbench/src/client/features/video-generation/README.md)
 
-- 在图文画布选中参考图，点「送视频」，然后连接提示词、生成节点与输出。
-- 在视频节点切换模型时，可选的分辨率和时长会一起变化。本地运镜可使用 FFmpeg 导出视频。
-- 在左侧「模型 → 音频」配置配音服务。系统语音需要本机装有相应的语音包。
+## 在哪里选模型和生成参数？
 
-## 系统要求
+| 想做的事 | 操作位置 |
+| --- | --- |
+| 生成图片、改图或擦除 | 左侧「模型」→「图像」 |
+| 添加视频服务 | 左侧「模型」→「视频」→「添加视频模型」 |
+| 选择视频画幅、分辨率和时长 | 视频画布的生成节点。先选模型，再看可用选项。 |
+| 配置配音服务 | 左侧「模型」→「音频」。使用时打开视频侧栏的「配音」。 |
 
-- DeepSeek Harness 桌面或 Web 版。插件支持 macOS 和 Windows，部分功能依赖宿主版本。
-- 去背景、OCR、转矢量、PSD 导出和文档预览会用到本地 Python 环境，首次准备可能需要联网。预览 Illustrator 文件时，请在保存文件时开启 PDF 兼容选项。
-- Adobe 桥接需要安装相应的 Photoshop 或 Illustrator。npm 包不含 DSH 本体、独立安装器、Python 运行时、模型文件或 API 密钥。
+**让 Agent 配置** 会先填入聊天草稿。补充公开的服务地址、模型 ID 和必要的音色 ID，发送后核对设置。密钥在本机输入，别发给 Agent。
 
-## 数据与隐私
+**粘贴 API 配置** 支持在本机识别一组 JSON 或环境变量。点「填入设置」，核对地址、协议、模型和密钥后保存。只有一把密钥时，仍需提供缺少的服务信息。
 
-项目、素材与设置保存在本机。使用远程模型时，相应的提示词、选中素材或视频首帧会按请求发送给所选服务商。使用「让 Agent 配置」时只提供服务信息，密钥在本机设置页填写。
+保存设置和连线不会生成视频。远程生图、自动分镜、视频生成或配音试听可能把素材、首帧、提示词或文本发送给相应服务商并产生费用。
 
-## English summary
+## 常见问题
 
-Canvas Workbench is a design-focused canvas plugin for DeepSeek Harness (DSH) Desktop — a local-first, zero-subscription AI image workstation with your own API. Chat-driven image generation lands on the infinite canvas automatically (animated placeholders replaced in place; images from any channel, including retried ones, are picked up too), with 13 aspect presets and ×1–×8 batch counts. On-canvas tools: prompt editing, smart erase (mask always delivered to the model), background removal (BiRefNet), OCR, vectorize, and layered PSD export; recognized text is rebuilt into editable PSD/AI/SVG with free-for-commercial fonts. A layer-level Photoshop/Illustrator bridge round-trips selected layers both ways (macOS and Windows, verified on real machines). Any OpenAI-compatible image API works; the dsh-codex engine auto-installs the version matching your DSH core. Copying a canvas image yields the original bytes. Install from the DSH plugin marketplace or `dsh plugin --profile web add canvas-workbench`; upgrade in one click via in-canvas "Check for Updates". Full documentation: [GitHub README](https://github.com/elangan1997-cmyk/canvas-workbench).
+| 现象 | 处理方法 |
+| --- | --- |
+| 找不到设计模式 | 确认插件装在当前使用的桌面或 Web 配置里，完全退出 DSH 后重新启动。 |
+| 导入多张图后找不到内容 | 点左侧「全览」。按住空格拖动画布，按 Shift 多选图片。 |
+| 视频分辨率无法修改 | 本地运镜按画幅确定分辨率。ComfyUI 取决于工作流。使用 API 时检查所选模型是否支持目标规格。 |
+| 无法本地导出视频 | 检查 DSH 是否能找到 FFmpeg 和 FFprobe，并确认 FFmpeg 支持 libx264。 |
+| AI 或 PDF 只显示图标 | 首次预览可能需要联网准备 Python 依赖。Illustrator 文件请另存为开启 PDF 兼容选项的副本。 |
 
-## License
+支持 macOS 与 Windows。npm 包不含 DSH、Adobe 应用、Python 运行时、FFmpeg、模型文件或账号。Windows 版程序已在 Wine 下测试，原生 Windows 桌面、Adobe 联动与中文系统语音仍需实机验证。
 
-MIT
+[报告问题](https://github.com/elangan1997-cmyk/canvas-workbench/issues)时请附上系统、DSH 和插件版本、操作步骤与脱敏后的报错。不要附带密钥、登录凭据或客户项目文件。
+
+## English quick start
+
+Install `canvas-workbench` from the DSH plugin marketplace and restart DSH. For command-line installation, use the `desktop` or `web` profile shown above. Open Design Mode (设计模式) above the chat box and import an image. Select it, click 送视频, then 做视频. FFmpeg can export a silent camera move without a model key.
+
+Connect image, video and speech services under Models (模型). Choose video resolution and duration on the generation card. Keep API keys in local settings and review provider charges before submitting media. [Full English guide](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/README.en.md) · [MIT license](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/LICENSE)

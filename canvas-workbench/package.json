@@ -1,6 +1,6 @@
 {
   "name": "@local/canvas-workbench",
-  "version": "1.9.65",
+  "version": "1.9.66",
   "private": true,
   "description": "DeepSeek Harness 的图文与视频画布。用 Agent 批量出图、编辑图层、搭建视频分镜，与 Photoshop 和 Illustrator 往返交稿。",
   "scripts": {
