@@ -9,8 +9,15 @@ import {createCanvasAutomation} from '../../src/host/services/canvas-automation.
 import {installCanvasAutomationTool} from '../../src/host/services/canvas-automation-tool.js';
 
 const ui = await readFile(new URL('../../src/client/features/model-settings/00-setup.js',import.meta.url),'utf8');
-const {parse,prompt}=vm.runInNewContext(ui+'\n({parse:parseCanvasModelPaste,prompt:modelSetupPrompt})',{canvasModelProposal});
+const {parse,prompt,keyOnlySetup}=vm.runInNewContext(ui+'\n({parse:parseCanvasModelPaste,prompt:modelSetupPrompt,keyOnlySetup})',{canvasModelProposal});
 const sampleKey='sk-example-only-token';
+test('仅粘贴密钥时保留现有表单，粘贴整组配置需走替换流程',()=>{
+  for (const kind of ['image','voice','video']) {
+    assert.equal(keyOnlySetup(parse(sampleKey,kind)),true);
+    assert.equal(keyOnlySetup(parse('model=fixture-demo API_KEY='+sampleKey,kind)),false);
+    assert.equal(keyOnlySetup(parse('model=fixture-demo',kind)),false);
+  }
+});
 test('local paste handles service URLs, Chinese, environment variables, JSON and a standalone key',()=>{
   const v=parse('火山方舟 接入点 ID：ep-example API Key：'+sampleKey,'video');
   assert.equal(v.protocol,'ark'); assert.equal(v.model,'ep-example');assert.equal(v.apiKey,sampleKey);

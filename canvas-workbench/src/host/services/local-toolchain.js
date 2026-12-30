@@ -2,8 +2,9 @@
 // vtracer、dsh-codex 下载部署并自检,用户首次点击时已就绪。
 // 下载全程镜像兜底:直连可达走官方源,否则 PyPI→清华、GitHub→gh 代理、npm→npmmirror。
 // 所有状态落在 ~/.dsh/canvas-workbench/toolchain-status.json,前端经 /dsh-canvas/toolchain-status 读取。
-import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,8 @@ const GH_MIRRORS = ['https://gh-proxy.com/', 'https://ghfast.top/', 'https://mir
 
 const PYTHON_BUILD_TAG = '20241016';
 const PYTHON_VERSION = '3.11.10';
+// 20241016 release: cpython-3.11.10+20241016-x86_64-pc-windows-msvc-install_only.tar.gz.sha256
+const WINDOWS_PYTHON_SHA256 = '647b66ff4552e70aec3bf634dd470891b4a2b291e8e8715b3bdb162f577d4c55';
 // dsh-codex 与 DSH 核心代际配对(官方按内核代际发版,peer 范围不交叉满足,
 // 装错代际会被宿主启动时的 peer 校验直接拒载、显示"版本不匹配"):
 // 0.2.x 核心(0.2.0 正式 / 0.2.0-rc.x)配 0.3.2(peers ^0.2.0-rc.1);
@@ -112,7 +115,7 @@ async function reachable(url, timeoutMs = 4000) {
   } catch { return false; }
 }
 
-async function download(urls, dest, onProgress) {
+async function download(urls, dest, onProgress, sha256) {
   // 注意:不要用 Readable.fromWeb + stream.pipeline——该链路在 Electron 44 / Node 24
   // 下会损坏字节流(Win 实机复刻验证:三个源直连全 GZIP-OK,经此链写盘后 magic 全错且字节数各异)。
   // 改为 web 标准 reader 循环,内存聚合后一次性写盘。
@@ -135,6 +138,7 @@ async function download(urls, dest, onProgress) {
       }
       const buffer = Buffer.concat(chunks);
       if (!buffer.length) throw new Error('空响应');
+      if (sha256 && createHash('sha256').update(buffer).digest('hex') !== sha256) throw new Error('运行时安装包校验失败');
       await mkdir(dirname(dest), { recursive: true });
       await writeFile(dest, buffer);
       return dest;
@@ -160,12 +164,10 @@ function runCommand(cmd, args, options = {}) {
   });
 }
 
-function pythonAsset() {
-  const platformKey = process.platform;
-  const archKey = process.arch;
+export function pythonAsset(platformKey = process.platform, archKey = process.arch) {
   if (platformKey === 'darwin' && archKey === 'arm64') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-aarch64-apple-darwin-install_only.tar.gz`;
   if (platformKey === 'darwin') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-x86_64-apple-darwin-install_only.tar.gz`;
-  if (platformKey === 'win32') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-x86_64-pc-windows-msvc-install_only.zip`;
+  if (platformKey === 'win32') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-x86_64-pc-windows-msvc-install_only.tar.gz`;
   if (platformKey === 'linux' && archKey === 'arm64') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-aarch64-unknown-linux-gnu-install_only.tar.gz`;
   if (platformKey === 'linux') return `cpython-${PYTHON_VERSION}+${PYTHON_BUILD_TAG}-x86_64-unknown-linux-gnu-install_only.tar.gz`;
   return '';
@@ -196,15 +198,16 @@ async function ensurePython(ctx) {
     return '';
   }
   const runtimeRoot = join(DATA_ROOT(), 'python-runtime');
+  let work = '';
   try {
     await patchStatus({ python: { state: 'downloading', asset } });
     const base = `https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_BUILD_TAG}/`;
-    const work = join(tmpdir(), 'dsh-python-' + Date.now().toString(36));
-    await mkdir(work, { recursive: true });
+    // Windows: stage on the destination volume, including profiles on other drives.
+    work = await mkdtemp(join(process.platform === 'win32' ? DATA_ROOT() : tmpdir(), 'dsh-python-'));
     const archive = join(work, asset);
     await download(mirrorChain(base + asset), archive, (done, total) => {
       patchStatus({ python: { state: 'downloading', asset, percent: total ? Math.round((done / total) * 100) : 0 } }).catch(() => {});
-    });
+    }, process.platform === 'win32' ? WINDOWS_PYTHON_SHA256 : undefined);
     await patchStatus({ python: { state: 'extracting' } });
     // 两种压缩包都由系统 tar 处理:macOS bsdtar 与 Windows 10+ 内置 tar 均支持 tar.gz 与 zip。
     const extracted = await runCommand('tar', ['-xf', archive, '-C', work]);
@@ -212,24 +215,39 @@ async function ensurePython(ctx) {
     // 官方包顶层是 python/ 目录,整体搬到 python-runtime(resolvePython 探测的就是这里)。
     const inner = join(work, 'python');
     if (!(await exists(inner))) throw new Error('压缩包结构异常(缺少 python/ 顶层目录)');
-    await rm(runtimeRoot, { recursive: true, force: true }).catch(() => {});
     if (process.platform === 'win32') {
-      await mkdir(runtimeRoot, { recursive: true });
-      const moved = await runCommand('cmd', ['/c', `robocopy "${inner}" "${runtimeRoot}" /e /move /nfl /ndl /njh /njs`]);
-      // robocopy 成功码是 0-7,spawn 里只有 0 算 ok;1 表示"有文件复制",也视为成功。
-      if (!moved.ok && moved.code !== 1) throw new Error('搬移运行时失败: ' + moved.stderr);
+      // Check the new runtime before touching an incomplete old copy. Keep
+      // any prior directory if the replacement fails or a second host races us.
+      const probe = await runCommand(join(inner, 'python.exe'), ['-c', 'import sys, venv; assert sys.version_info >= (3, 11)']);
+      if (!probe.ok) throw new Error('便携 Python 自检失败，请检查运行环境');
+      if (await exists(runtimeRoot)) {
+        if (await exists(join(runtimeRoot, 'python.exe')) || await exists(join(runtimeRoot, 'Scripts', 'python.exe'))) {
+          throw new Error('已有 Python 运行时，请重试检测');
+        }
+        const backup = work + '-previous';
+        await rename(runtimeRoot, backup);
+        try { await rename(inner, runtimeRoot); }
+        catch (err) {
+          if (!(await exists(runtimeRoot))) await rename(backup, runtimeRoot);
+          throw err;
+        }
+      } else {
+        await rename(inner, runtimeRoot);
+      }
     } else {
+      await rm(runtimeRoot, { recursive: true, force: true }).catch(() => {});
       const moved = await runCommand('mv', [inner, runtimeRoot]);
       if (!moved.ok) throw new Error('搬移运行时失败: ' + moved.stderr);
     }
     const verify = await resolvePython(ctx).catch(() => null);
     if (!verify) throw new Error('便携运行时解压后仍不可用');
-    await rm(work, { recursive: true, force: true }).catch(() => {});
     await patchStatus({ python: { state: 'ready', source: 'runtime', downloaded: true } });
     return verify.executable;
   } catch (error) {
     await patchStatus({ python: { state: 'error', error: String((error && error.message) || error) } });
     return '';
+  } finally {
+    if (work) await rm(work, { recursive: true, force: true }).catch(() => {});
   }
 }
 

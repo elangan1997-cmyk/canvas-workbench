@@ -1,12 +1,13 @@
 // Only this host-side store holds video API keys. Projects refer to opaque
 // model IDs and revisions, so opening or sharing a board cannot change a URL.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { respond } from '../server/http.js';
 import { dshHome } from './image-engine-settings.js';
+import { videoCapabilities, videoResolutions } from './video-capabilities.js';
 
 const limit = 24;
 const local = 'local';
@@ -46,13 +47,22 @@ function choices(values, valid, max, message) {
 }
 
 function profile(input, old, fromDisk = false) {
-  const { protocol, defaultDuration, defaultResolution } = input;
+  const { protocol } = input;
   if (!['ark', 'openai'].includes(protocol)) fail(400, '请选择视频 API 协议');
   const baseUrl = endpoint(input.baseUrl);
   const model = checkedText(input.model, 160, '请填写模型 ID，最多 160 个字符');
   const name = checkedText(input.name || model, 80, '请填写显示名称，最多 80 个字符');
-  const resolutions = choices(input.resolutions, r => ['480p', '720p', '1080p'].includes(r), 3, '请检查分辨率选项');
-  const durations = choices(input.durations, s => Number.isInteger(s) && s >= 1 && s <= 15, 15, '时长需为 1 到 15 秒的整数').sort((a, b) => a - b);
+  const same = old && old.protocol === protocol && old.baseUrl === baseUrl && old.model === model;
+  const supplied = ['resolutions','durations','defaultResolution','defaultDuration'].some(k => Object.hasOwn(input,k));
+  // Keep existing per-model overrides and older client payloads. Editing
+  // only a label or key must not discard a previously supported duration.
+  const limits = supplied ? input : same ? old : videoCapabilities(protocol, model);
+  const capabilitySource = (fromDisk || !supplied) && ['gateway','model','fallback'].includes(limits.capabilitySource)
+    ? limits.capabilitySource : undefined;
+  const { defaultResolution, defaultDuration } = limits;
+  const resolutions = choices(limits.resolutions, r => videoResolutions.includes(r), videoResolutions.length, '请检查分辨率选项');
+  const max = capabilitySource ? 30 : 15;
+  const durations = choices(limits.durations, s => Number.isInteger(s) && s >= 1 && s <= max, max, '请检查时长选项').sort((a, b) => a - b);
   if (!resolutions.includes(defaultResolution) || !durations.includes(defaultDuration))
     fail(400, '请从可用档位中选择默认分辨率和时长');
   let apiKey = input.apiKey;
@@ -68,12 +78,13 @@ function profile(input, old, fromDisk = false) {
   const version = fromDisk ? input.version : randomUUID();
   if (typeof id !== 'string' || typeof version !== 'string' || !uuid.test(id) || !uuid.test(version))
     fail(400, '视频模型记录无效');
-  return { id, version, name, protocol, baseUrl, model, apiKey, resolutions, durations, defaultResolution, defaultDuration };
+  return { id, version, name, protocol, baseUrl, model, apiKey, resolutions, durations, defaultResolution, defaultDuration, capabilitySource };
 }
 
 export function publicVideoSettings({ models, defaultModelId }) {
-  return { defaultModelId, models: models.map(({ id, version, name, protocol, baseUrl, model, apiKey, resolutions, durations, defaultResolution, defaultDuration }) =>
-    ({ id, version, name, protocol, baseUrl, model, hasKey: !!apiKey, resolutions, durations, defaultResolution, defaultDuration })) };
+  return { defaultModelId, models: models.map(({ id, version, name, protocol, baseUrl, model, apiKey, resolutions, durations, defaultResolution, defaultDuration, capabilitySource }) =>
+    ({ id, version, name, protocol, baseUrl, model, hasKey: !!apiKey, resolutions, durations, defaultResolution, defaultDuration,
+      ...(capabilitySource ? {capabilitySource} : {}) })) };
 }
 
 async function verifyDirectory(dir) {
@@ -121,11 +132,18 @@ function draft(settings, input) {
 // Serialize the entire read/modify/write across windows sharing the host.
 // A unique, private temp file and atomic rename keep readers on whole versions.
 let writes = Promise.resolve();
-async function update({ action, id, model, makeDefault }) {
+function connectionId({protocol,baseUrl,model,apiKey}) {
+  return createHash('sha256').update(JSON.stringify([protocol,baseUrl,model,apiKey])).digest('hex');
+}
+
+async function update({ action, id, model, makeDefault }, tested) {
   const settings = await readVideoSettings();
   const { models } = settings;
   if (action === 'save') {
     const next = draft(settings, model);
+    const key = connectionId(next), report = tested.get(key);
+    if (report && report.expires > Date.now()) Object.assign(next, report.options);
+    tested.delete(key);
     const index = models.findIndex(m => m.id === next.id);
     if (index >= 0) models[index] = next;
     else if (models.length < limit) models.push(next);
@@ -182,6 +200,9 @@ export const modelSettings = Object.freeze({
 });
 
 export function videoSettingsHandler(_host, { testConnection } = {}) {
+  // Only a user-initiated connection check queries a provider. Retain a
+  // short-lived, sanitized result until Save, never the draft or the key.
+  const tested = new Map();
   return async (req, res, { sameOriginRequest }) => {
     const send = (status, body) => respond(res, status, {
       'content-type': 'application/json', 'cache-control': 'no-store', 'cross-origin-resource-policy': 'same-origin'
@@ -203,14 +224,20 @@ export function videoSettingsHandler(_host, { testConnection } = {}) {
         const test = testConnection || provider.testVideoConnection;
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
         try {
+          const key = connectionId(candidate);
+          tested.delete(key);
           const result = await test({ profile: candidate, signal });
+          if (result.capabilities) {
+            if (tested.size >= limit) tested.delete(tested.keys().next().value);
+            tested.set(key, {options:result.capabilities,expires:Date.now()+600000});
+          }
           return send(200, { ok: true, message: result.message });
         } catch (error) {
           if (provider?.VideoProviderError && error instanceof provider.VideoProviderError) fail(error.status, error.message);
           fail(502, '无法连接视频服务，请检查地址、网络和 API Key');
         }
       }
-      const operation = writes.then(() => update(body));
+      const operation = writes.then(() => update(body, tested));
       writes = operation.catch(() => {});
       return send(200, { ok: true, ...publicVideoSettings(await operation) });
     } catch (error) {

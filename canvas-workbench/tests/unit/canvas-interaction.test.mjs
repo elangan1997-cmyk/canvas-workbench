@@ -44,7 +44,7 @@ function harness(width = 320) {
     React: react, ReactDOM: { createRoot: () => ({ render: element => { main = element.type; } }) },
     ExcalidrawLib: { Excalidraw() {} },
   };
-  const scrolls = [], fetches = [];
+  const scrolls = [], fetches = [], history = [];
   let resolveFetch;
   const response = new Promise(resolve => { resolveFetch = resolve; });
   const context = vm.createContext({
@@ -81,12 +81,17 @@ function harness(width = 320) {
     scrollToContent(items, options) { scrolls.push({ ids: items.map(v => v.id), options }); },
     getSceneElements: () => rows, getFiles: () => files, getAppState: () => state,
     resetScene() { files = {}; change([]); },
+    history: { clear() { history.length = 0; } },
     addFiles(items) { for (const item of items) files[item.id] = item; },
-    updateScene(scene) { if (scene.appState) state = { ...state, ...scene.appState }; change(scene.elements || rows); },
+    updateScene(scene) {
+      if (scene.appState) state = { ...state, ...scene.appState };
+      change(scene.elements || rows);
+      if (scene.commitToHistory) history.push(Array.from(rows).filter(n=>!n.isDeleted).map(n=>n.id));
+    },
   });
   messages.length = 0;
   return {
-    change, render, find, bar, window, messages, scrolls, fetches, get state() { return state; },
+    change, render, find, bar, window, messages, scrolls, fetches, history, get state() { return state; },
     get rows() { return rows; }, get files() { return files; },
     resolve() { resolveFetch({ ok: true, blob: async () => ({}) }); },
     tick() { const batch = [...timers.values()]; timers.clear(); batch.forEach(cb => cb()); },
@@ -351,11 +356,137 @@ function outputMessage(kind = 'psd') {
 test('single and multi-image batch actions pass the current project token and only selected image ids', () => {
   const h = harness();
   h.change([batchOriginal], view); h.render();
+  assert.equal(h.find('dsh-batch'), undefined);
+  assert.equal(h.find('dsh-primary').props['aria-label'], '编辑图片');
+  h.find('dsh-more-toggle').props.onClick({stopPropagation(){}}); h.render();
   h.find('dsh-batch').props.onClick();
   assert.deepEqual(h.messages.at(-1), { type: 'open-batch', token: 'first', ids: ['a'] });
+  h.find('dsh-more-toggle').props.onClick({stopPropagation(){}}); h.render();
   h.change([batchOriginal, image('b'), { type: 'rectangle', id: 'frame' }], { selectedElementIds: { a: true, b: true, frame: true } });
+  assert.equal(h.messages.at(-1).objectCount, 3);
   h.render(); h.find('dsh-batch').props.onClick();
   assert.deepEqual(h.messages.at(-1), { type: 'open-batch', token: 'first', ids: ['a', 'b'] });
+});
+
+test('空白起步提示不改变画布，画出第一个对象即隐藏，图形选中也能导出',()=>{
+  const h=harness();
+  h.message({type:'load',token:'empty',snapshot:{elements:[],files:{},appState:{}}});
+  h.tick();h.tick();h.tick();h.render();
+  assert.ok(h.find('dsh-blank-guide'));
+  h.change([{type:'rectangle',id:'box'}],{selectedElementIds:{box:true}});h.render();
+  assert.equal(h.find('dsh-blank-guide'),undefined);
+  assert.deepEqual(h.messages.at(-1),{type:'image-selection',ids:[],objectCount:1,token:'empty'});
+  h.change([{type:'rectangle',id:'box'}],{selectedElementIds:{}});
+  assert.deepEqual(h.messages.at(-1),{type:'image-selection',ids:[],token:'empty'});
+});
+
+test('从新项目本身开始撤销，误删后立即撤销会补发原图而不重传其他预览',()=>{
+  const h=harness(800);
+  const open=(token,ids)=>{
+    h.message({type:'load',token,snapshot:{elements:ids.map(id=>image(id)),
+      files:Object.fromEntries(ids.map(id=>[id,{id,dataURL:'image-'+id,mimeType:'image/png'}])),
+      appState:{...view,selectedElementIds:{a:true}}}});
+    h.tick();h.tick();h.tick();h.render();
+  };
+  open('previous',['c']);
+  open('active',['a','b']);
+  assert.deepEqual(h.history,[['a','b']]);
+  const original = h.rows;
+  h.find('dsh-more-toggle').props.onClick({stopPropagation(){}});h.render();
+  h.find('dsh-danger').props.onClick();
+  assert.deepEqual(h.history,[['a','b'],['b']]);
+  const removed=h.messages.find(m=>m.type==='deleted-selection');
+  assert.deepEqual(removed.snapshot.usedFileIds,['b']);
+  assert.deepEqual(removed.snapshot.files,{});
+  h.change(original,view);h.tick();
+  const restored=h.messages.filter(m=>m.type==='changed').at(-1);
+  assert.deepEqual(Object.keys(restored.snapshot.files),['a']);
+  assert.equal(restored.snapshot.files.a.dataURL,'image-a');
+});
+
+test('同批 PSD 按顺序读取并排成网格，损坏文件不中断其他文件，完成后只定位一次',async()=>{
+  const h=harness(800);h.change([],view);
+  const files=Array.from({length:12},(_,i)=>({name:'photo-'+i+'.psd',size:8000000}));
+  h.message({type:'import-images',token:'first',files}); h.resolve();await settle();
+  for(let i=0;i<files.length;i++){
+    const requests=h.messages.filter(m=>m.type==='import-external-file');
+    assert.equal(requests.length,i+1);
+    const request=requests.at(-1),messageCount=h.messages.length;
+    assert.equal(request.name,files[i].name);
+    assert.equal(request.dataURL,'');
+    assert.ok(request.file);
+    h.message({type:'stop-import',token:'first',jobId:-1});
+    h.message({type:'design-preview',requestId:request.requestId,token:'wrong',error:'late'});
+    await settle();
+    assert.equal(h.messages.length,messageCount);
+    h.message({type:'design-preview',token:'first',requestId:request.requestId,
+      ...(i===4?{error:'损坏'}:{image:{name:request.name,path:'/p/'+request.name,url:'/thumb',kind:'psd'}})});
+    await settle();
+  }
+  assert.equal(h.rows.length,11);
+  assert.equal(h.history.length,1);
+  assert.equal(h.history[0].length,11);
+  assert.equal(new Set(h.rows.map(n=>n.y)).size,3);
+  assert.equal(h.rows[5].x,h.rows[0].x);
+  assert.equal(h.scrolls.length,1);
+  const done=h.messages.at(-1);
+  assert.equal(done.type,'import-finished');
+  assert.equal(done.failed,1);
+  assert.equal(done.count,11);
+  assert.match(done.examples[0],/photo-4\.psd.*损坏/);
+});
+
+test('预览与读取重叠时最多提前读一份，停止只保留在途文件，换项目丢弃旧结果',async()=>{
+  for(const scenario of ['stop','switch','failed']){
+    const h=harness(800);h.change([],view);
+    const files=['a.psd','b.psd','c.psd'].map(name=>({name,size:100}));
+    h.message({type:'import-images',token:'first',files});await settle();
+    const requests=()=>h.messages.filter(m=>m.type==='import-external-file');
+    const receipt=(index,error)=>{
+      const {requestId,name}=requests()[index];
+      h.message({type:'design-preview',token:'first',requestId,error,
+        image:{path:'/tmp/'+name,name,kind:'psd',url:'/thumb/'+name}});
+    };
+    assert.equal(requests().length,1);
+    receipt(0);await settle();
+    assert.equal(h.rows.length,0);
+    assert.equal(requests().length,2);
+    assert.deepEqual(h.fetches,['/thumb/a.psd']);
+    const progress=h.messages.filter(m=>m.type==='import-progress').at(-1);
+    assert.equal(progress.index,1);assert.equal(progress.through,2);
+    if(scenario==='switch')h.message({type:'load',token:'second',snapshot:{elements:[],appState:{},files:{}}});
+    else h.message({type:'stop-import',token:'first',jobId:progress.jobId});
+    receipt(1,scenario==='failed'?'损坏':null);await settle();
+    assert.equal(h.rows.length,0);assert.equal(requests().length,2);
+    h.resolve();await settle();
+    assert.equal(requests().length,2);
+    if(scenario==='switch'){
+      assert.equal(h.rows.length,0);
+      assert.equal(h.messages.some(m=>m.type==='import-finished'),false);
+    }else{
+      const failed=Number(scenario==='failed');
+      assert.equal(h.rows.length,2-failed);
+      assert.deepEqual(Array.from(h.rows,e=>e.customData.dshSourcePath),['/tmp/a.psd','/tmp/b.psd'].slice(0,2-failed));
+      assert.equal(h.history.length,1);
+      assert.equal(h.messages.at(-1).stopped,true);
+      assert.equal(h.messages.at(-1).failed,failed);
+    }
+  }
+});
+
+test('停止后只完成正在处理的文件，切换项目后不再插入任何旧预览',async()=>{
+  for(const switched of [false,true]){
+    const h=harness(800);h.change([],view);
+    h.message({type:'import-images',token:'first',files:[{name:'a.psd'},{name:'b.psd'}]});h.resolve();await settle();
+    const {requestId}=h.messages.at(-1);
+    if(switched)h.message({type:'load',token:'second',snapshot:{elements:[],appState:{},files:{}}});
+    else h.message({type:'stop-import',token:'first',jobId:h.messages.find(m=>m.type==='import-progress').jobId});
+    h.message({type:'design-preview',token:'first',requestId,image:{path:'/tmp/a.psd',name:'a.psd',kind:'psd',url:'/thumb'}});
+    await settle();
+    assert.equal(h.rows.length,switched?0:1);
+    assert.equal(h.messages.filter(m=>m.type==='import-external-file').length,1);
+    if(!switched)assert.equal(h.messages.at(-1).stopped,true);
+  }
 });
 
 test('live batch indicators follow zoom, pan and dragging without writing the scene or intercepting clicks', () => {

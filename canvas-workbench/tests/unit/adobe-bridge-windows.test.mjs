@@ -5,12 +5,25 @@
 // 真机验收清单：仓库 WINDOWS-TEST-CHECKLIST.md。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, chmod, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createAdobeBridge } from '../../src/host/services/adobe-bridge.js';
 
 const decodeEncoded = (b64) => Buffer.from(String(b64), 'base64').toString('utf16le');
+
+// 模拟目录 ACL 拒绝实际写入，保留目录可读和 fs.access 成功的条件。
+// 目录 chmod(0555) 在 Windows 无法可靠地产生拒绝写入。
+function rejectAdobeWrites(t, dir) {
+  const copy = fs.copyFile;
+  const spy = t.mock.method(fs, 'copyFile', async (source, target, ...args) => {
+    if (dirname(target) === dir) throw Object.assign(new Error('write denied'), { code: 'EACCES' });
+    return copy(source, target, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { spy.mock.restore(); syncBuiltinESMExports(); });
+}
 
 async function makeWorld({ runProcess }) {
   const home = await mkdtemp(join(tmpdir(), 'dsh-bridge-win-'));
@@ -75,11 +88,11 @@ test('Windows：remoteEval 用 COM DoJavaScriptFile 驱动用户副本脚本，O
   } finally { await w.dispose(); }
 });
 
-test('Windows：installScriptsElevated 走 UAC——外层 Start-Process -Verb RunAs，内层 .ps1 带结果 JSON；确认后回读', async () => {
+test('Windows：installScriptsElevated 走 UAC——外层 Start-Process -Verb RunAs，内层 .ps1 带结果 JSON；确认后回读', async (t) => {
   const pf = await mkdtemp(join(tmpdir(), 'dsh-fake-programfiles-'));
   const deniedDir = join(pf, 'Adobe', 'Adobe Photoshop 2025', 'Presets', 'Scripts');
   await mkdir(deniedDir, { recursive: true });
-  await chmod(deniedDir, 0o555); // 模拟 Program Files：目录存在但不可写
+  rejectAdobeWrites(t, deniedDir);
   const prevPF = process.env.ProgramFiles;
   process.env.ProgramFiles = pf;
   let launcherScript = '';
@@ -101,7 +114,8 @@ test('Windows：installScriptsElevated 走 UAC——外层 Start-Process -Verb R
       assert.ok(inner.includes(deniedDir), '内层脚本覆盖被拒目录');
       // 模拟 UAC 确认 + 提权复制成功：把内层脚本会写的结果 JSON 落盘
       const resultPath = inner.match(/\| Set-Content -LiteralPath '([^']+)'/)[1];
-      await writeFile(resultPath, JSON.stringify({ ok: true, errors: [] }), 'utf8');
+      // Windows PowerShell 5.1 的 Set-Content -Encoding UTF8 会写入 BOM。
+      await writeFile(resultPath, '\uFEFF' + JSON.stringify({ ok: true, errors: [] }), 'utf8');
       return { exitCode: 0, stdout: '', stderr: '' };
     }
   });
@@ -110,18 +124,17 @@ test('Windows：installScriptsElevated 走 UAC——外层 Start-Process -Verb R
     assert.equal(result.elevated, true);
     assert.ok(launcherScript.includes('powershell.exe'));
   } finally {
-    await chmod(deniedDir, 0o755);
     if (prevPF === undefined) delete process.env.ProgramFiles; else process.env.ProgramFiles = prevPF;
     await rm(pf, { recursive: true, force: true });
     await w.dispose();
   }
 });
 
-test('Windows：UAC 点「否」→ 明确报「已取消授权」', async () => {
+test('Windows：UAC 点「否」→ 明确报「已取消授权」', async (t) => {
   const pf = await mkdtemp(join(tmpdir(), 'dsh-fake-programfiles-'));
   const deniedDir = join(pf, 'Adobe', 'Adobe Illustrator 2026', 'Presets', 'zh_CN', 'Scripts');
   await mkdir(deniedDir, { recursive: true });
-  await chmod(deniedDir, 0o555);
+  rejectAdobeWrites(t, deniedDir);
   const prevPF = process.env.ProgramFiles;
   process.env.ProgramFiles = pf;
   const w = await makeWorld({
@@ -130,7 +143,6 @@ test('Windows：UAC 点「否」→ 明确报「已取消授权」', async () =>
   try {
     await assert.rejects(w.bridge.installScriptsElevated(), /已取消授权/);
   } finally {
-    await chmod(deniedDir, 0o755);
     if (prevPF === undefined) delete process.env.ProgramFiles; else process.env.ProgramFiles = prevPF;
     await rm(pf, { recursive: true, force: true });
     await w.dispose();

@@ -33,7 +33,7 @@ await mkdir(outDir, { recursive: true });
 for (const dir of ['lib', 'src', 'vendor', 'scripts', 'adobe-bridge']) {
   await cp(join(pluginRoot, dir), join(outDir, dir), {
     recursive: true,
-    filter: (src) => !src.includes(`${dir}/__pycache__`) && !src.includes('/__pycache__/'),
+    filter: (src) => !/(?:^|[\\/])(?:__pycache__|\.DS_Store|\._[^\\/]*)(?:[\\/]|$)|\.py[co]$/i.test(src),
   });
 }
 await cp(join(pluginRoot, 'README.md'), join(outDir, 'README.md'));
@@ -98,15 +98,25 @@ const publishPkg = {
 await writeFile(join(outDir, 'package.json'), JSON.stringify(publishPkg, null, 2) + '\n');
 
 // ---- 校验：装载入口语法 + 补丁 YAML 结构 + pack 预览 ----
-execFileSync('node', ['--check', join(outDir, 'lib', 'client.js')], { stdio: 'inherit' });
-execFileSync('node', ['--check', join(outDir, 'lib', 'index.js')], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--check', join(outDir, 'lib', 'client.js')], { stdio: 'inherit' });
+execFileSync(process.execPath, ['--check', join(outDir, 'lib', 'index.js')], { stdio: 'inherit' });
 const patchYaml = await readFile(join(outDir, 'cordis.patch.yml'), 'utf8');
 if (!patchYaml.includes(`name: ${NPM_NAME}`)) throw new Error('cordis.patch.yml 生成异常');
 
 console.log(`已生成 ${outDir}`);
 console.log(`client id：@local/canvas-workbench → ${NPM_NAME}（sha256 ${createHash('sha256').update(clientJs).digest('hex').slice(0, 16)}…）`);
 console.log('\nnpm pack 预览：');
-execFileSync('npm', ['pack', '--dry-run'], { cwd: outDir, stdio: 'inherit' });
+// npm.cmd is a batch launcher on Windows, not an executable. Use the
+// bundled CLI via this Node binary without shell interpolation.
+const npmCli = process.env.npm_execpath;
+const packOptions = { cwd: outDir, stdio: 'inherit' };
+if (process.platform === 'win32') {
+  const cli = npmCli && /[\\/]npm-cli\.js$/i.test(npmCli)
+    ? npmCli : join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  execFileSync(process.execPath, [cli, 'pack', '--dry-run'], packOptions);
+} else {
+  execFileSync('npm', ['pack', '--dry-run'], packOptions);
+}
 console.log(`\n下一步（需要 npm 账号）：`);
 console.log(`  cd ${outDir}`);
 console.log(`  npm publish            # 公开发布后 registry.npmmirror.com 会在数分钟到一小时内自动同步`);

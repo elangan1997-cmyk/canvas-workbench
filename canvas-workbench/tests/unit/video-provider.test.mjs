@@ -115,3 +115,15 @@ test('中止轮询后不再提交或下载',media,async t=>{
   await assert.rejects(run(),{status:499});
   assert.equal(calls.length,1);
 });
+
+test('仅按完整模型 ID 识别网关提供的档位，忽略列表中的敏感字段和无效值',async()=>{
+  const check=async id=>testVideoConnection({profile:{...profile,protocol:'openai',model:id},transport:async()=>mock({
+    data:[{id:'abc',capabilities:{resolutions:['480p'],durations:[4]}},
+      {id:'abc-fast',capabilities:{video:{resolutions:['invalid','1080P','720p'],durations:['6',10,0,31,profile.apiKey]}}}]
+  })});
+  const info=await check('abc-fast');
+  assert.deepEqual(info.capabilities.resolutions,['720p','1080p']);
+  assert.deepEqual(info.capabilities.durations,[6,10]);
+  assert.ok(!JSON.stringify(info).includes(profile.apiKey));
+  assert.equal((await check('abc-other')).capabilities,undefined);
+});

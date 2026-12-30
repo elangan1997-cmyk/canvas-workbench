@@ -79,7 +79,7 @@ def main():
             from pathlib import Path
             runtime = Path.home() / ".dsh" / "canvas-workbench" / "pymupdf-runtime"
             marker = runtime / ("pymupdf-" + PYMUPDF_VERSION + ".ready")
-            py = runtime / ("Scripts" / "python.exe" if os.name == "nt" else Path("bin") / "python")
+            py = (runtime / "Scripts" / "python.exe") if os.name == "nt" else (runtime / "bin" / "python")
             index_url = os.environ.get("DSH_PIP_INDEX", "").strip()
             pip_cmd = ["-m", "pip", "install", "--disable-pip-version-check", "--prefer-binary", "--timeout", "120"]
             if index_url:

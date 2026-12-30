@@ -19,13 +19,19 @@
       const shape = n.ratio || ratio;
       const duration = n.duration ?? seconds ?? 3;
       const defaults = api && !stale;
-      const lengths = defaults ? api.durations : Array.from({ length: local?.maxSeconds || 15 }, (_, i) => i + 1);
-      if (!defaults && duration % 1 && duration >= .5 && duration <= lengths.length) lengths.push(duration);
+      const lengths = stale ? [] : defaults ? api.durations : Array.from({ length: local?.maxSeconds || 15 }, (_, i) => i + 1);
+      if (id === 'local' && duration % 1 && duration >= .5 && duration <= lengths.length) lengths.push(duration);
       const size = local?.maxSeconds === 5 ? ({ '16:9':'512×288', '9:16':'288×512', '1:1':'384×384' })[shape] : '工作流';
       const eligible = defaults && stored && api.resolutions.includes(n.resolution);
-      return { id, api, stale, lengths, size, ratio: shape,
+      return { id, api, stale, lengths, resolutions: defaults ? api.resolutions : [], size, ratio: shape,
         resolution: defaults ? (eligible ? n.resolution : api.defaultResolution) : undefined,
         duration: defaults && (!stored || !lengths.includes(duration)) ? api.defaultDuration : duration };
+    }
+    function graphSwitchVideoModel(id, catalog, local, previous) {
+      const api = catalog?.models.find(m => m.id === id);
+      if (id !== 'local' && !api) return null;
+      const duration = api ? api.defaultDuration : Math.min(local?.maxSeconds || 15, previous.duration || 3);
+      return {modelId:id, modelVersion:api?.version, resolution:api?.defaultResolution, duration};
     }
     function graphVideoParams(choice) {
       return { modelId: choice.id, modelVersion: choice.api?.version, resolution: choice.resolution,
@@ -289,13 +295,30 @@
     function graphResizeView(view, dx, dy) {
       return { ...view, x:view.x + dx/2, y:view.y + dy/2 };
     }
-    function graphFrame(nodes, width, height, max = 1.12) {
+    // On a small screen one legible step is preferable to two clipped cards.
+    // Preserve explicit selections and never reorder the saved graph.
+    function graphReadingTarget(nodes, focus) {
+      const active = nodes.find(n=>n.id===focus);
+      if (active) return active;
+      if (nodes.length === 2 && nodes.some(n=>n.type==='image' && n.elementId)) {
+        const out = nodes.find(n=>n.type==='output');
+        if (out) return out;
+      }
+      return nodes.find(n=>n.type==='storyboard') || nodes[0];
+    }
+    function graphStep(nodes, focus, direction) {
+      if (!nodes.length) return;
+      const i = nodes.indexOf(graphReadingTarget(nodes, focus));
+      return nodes[(i + direction + nodes.length) % nodes.length];
+    }
+    function graphFrame(nodes, width, height, max = 1.12, compactTools = false) {
       if (!nodes.length || !width || !height) return { x: 50, y: 80, z: 1 };
       const left = Math.min(...nodes.map(n => n.x)), top = Math.min(...nodes.map(n => n.y));
       const right = Math.max(...nodes.map(n => n.x + graphTypes[n.type][2]));
       const bottom = Math.max(...nodes.map(n => n.y + graphTypes[n.type][3]));
-      const z = Math.max(.15, Math.min(max, (width - 54) / (right - left), (height - 124) / (bottom - top)));
-      return { z, x: (width - (left + right) * z) / 2, y: (height + 6 - (top + bottom) * z) / 2 };
+      const gutter = nodes.length === 1 && width < 410 ? 34 : 54;
+      const z = Math.max(.15, Math.min(max, (width - gutter) / (right - left), (height - (compactTools?54:124)) / (bottom - top)));
+      return { z, x: (width - (left + right) * z) / 2, y: (height + (compactTools?38:6) - (top + bottom) * z) / 2 };
     }
     function graphLayout(graph, film = graphFilmLinks(graph)) {
       const columns = new Map();

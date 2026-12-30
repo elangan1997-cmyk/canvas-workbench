@@ -51,16 +51,24 @@ export async function resolveFirst(ctx, names) {
   return '';
 }
 
+function pythonRuntimeRoots() {
+  const standard = join(userHome(), '.dsh', 'canvas-workbench');
+  if (!isWindows || !process.env.DSH_HOME) return [standard];
+  return [...new Set([join(process.env.DSH_HOME, 'canvas-workbench'), standard])];
+}
+
 export async function resolvePython(ctx) {  // 便携运行时的相对位置在两个平台上不一样，且 Windows 打包实际没有 Scripts 层：
   //   macOS/Linux : python-runtime/bin/python
   //   Windows     : python-runtime/python.exe（根目录；打包清单见 runtime-manifest.txt）
   //               部分构建/Maximize 装配会额外产生 Scripts/python.exe
   // 两种都探测，否则 Windows 上会完全绕过自带运行时（Pillow/numpy/scipy/rembg/psd-tools
   // 都在里面），退回 PATH 里的系统 Python —— 而那些包系统里通常没有。
-  const runtimeRoot = join(userHome(), '.dsh', 'canvas-workbench', 'python-runtime');
-  const managedCandidates = isWindows
-    ? [join(runtimeRoot, 'python.exe'), join(runtimeRoot, 'Scripts', 'python.exe')]
-    : [join(runtimeRoot, 'bin', 'python')];
+  const managedCandidates = pythonRuntimeRoots().flatMap(root => {
+    const runtimeRoot = join(root, 'python-runtime');
+    return isWindows
+      ? [join(runtimeRoot, 'python.exe'), join(runtimeRoot, 'Scripts', 'python.exe')]
+      : [join(runtimeRoot, 'bin', 'python')];
+  });
   // macOS:CLT 自带 3.9 太老 —— vtracer 的 macOS wheel 只从 cp311 起(3.9 会退到源码编译且需要 Rust,
   // 普通用户机器必败)。Homebrew 的 3.12/3.13/3.11 依赖 wheel 覆盖最全,优先于 PATH 里的系统 python。
   const brewCandidates = isMac
@@ -95,23 +103,29 @@ export async function resolvePython(ctx) {  // 便携运行时的相对位置在
  * 已可导入而直接复用当前解释器,反而省掉一次重进 venv 的开销。
  */
 export async function resolvePythonWithDeps(ctx) {
-  const runtimeRoot = join(userHome(), '.dsh', 'canvas-workbench');
-  const venvPython = isWindows ? join('Scripts', 'python.exe') : join('bin', 'python');
   const { access } = await import('node:fs/promises');
-  const candidates = [
-    join(runtimeRoot, 'python-runtime', isWindows ? 'python.exe' : join('bin', 'python')),
-    join(runtimeRoot, 'python-runtime', 'Scripts', 'python.exe'),
-    join(runtimeRoot, 'rembg-runtime', venvPython),
-    join(runtimeRoot, 'vtracer-runtime', venvPython),
-    join(runtimeRoot, 'ocr-runtime', venvPython),
-    join(runtimeRoot, 'psd-runtime', venvPython),
-  ];
-  for (const candidate of candidates) {
-    try {
-      await access(candidate);
-      return { executable: candidate, prefixArgs: [], managed: candidate.includes('python-runtime') };
-    } catch {}
+  let fallback;
+  for (const root of pythonRuntimeRoots()) {
+    for (const env of ['python-runtime', 'rembg-runtime', 'vtracer-runtime', 'ocr-runtime', 'psd-runtime']) {
+      const directory = join(root, env);
+      const executables = isWindows
+        ? (env === 'python-runtime' ? ['python.exe', join('Scripts', 'python.exe')] : [join('Scripts', 'python.exe')])
+        : (env === 'python-runtime' ? [join('bin', 'python'), join('Scripts', 'python.exe')] : [join('bin', 'python')]);
+      for (const relative of executables) {
+        const executable = join(directory, relative);
+        try { await access(executable); } catch { continue; }
+        const result = { executable, prefixArgs: [], managed: env === 'python-runtime' };
+        if (!isWindows) return result;
+        // Fresh standalone Python ships without Pillow. Prefer a prepared
+        // environment over a bare interpreter, without a process per preview.
+        fallback ??= result;
+        for (const packages of [join(directory, 'Lib', 'site-packages'), directory]) {
+          try { await access(join(packages, 'PIL', 'Image.py')); return result; } catch {}
+        }
+      }
+    }
   }
+  if (fallback) return fallback;
   return resolvePython(ctx);
 }
 

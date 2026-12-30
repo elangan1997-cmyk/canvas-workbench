@@ -1,12 +1,14 @@
-# Canvas Workbench · 本地生图工作台
+# Canvas Workbench · DSH 图文与视频画布
 
 **简体中文** | [English summary](#english-summary) · 完整文档见 [GitHub README](https://github.com/elangan1997-cmyk/canvas-workbench)
 
 把产品图放进 DeepSeek Harness，选中它，再告诉 Agent 要做哪几款海报。成稿会逐张回到画布，可以边看边选。需要继续修图时，把选区送到 Photoshop 或 Illustrator。做短片时，把选中的图送到视频画布，接上提示词、分镜和输出节点。
 
-**GitHub 版 [v1.9.64](https://github.com/elangan1997-cmyk/canvas-workbench/tree/v1.9.64)**　[版本记录](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/CHANGELOG.md) · [视频画布操作](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/canvas-workbench/src/client/features/video-generation/README.md) · [模型与本机渲染](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/docs/LOCAL-VIDEO-MODEL.md)
+**[npm 版 1.9.65](https://www.npmjs.com/package/canvas-workbench/v/1.9.65)** · [视频画布操作](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/canvas-workbench/src/client/features/video-generation/README.md) · [模型与本机渲染](https://github.com/elangan1997-cmyk/canvas-workbench/blob/v1.9.64/docs/LOCAL-VIDEO-MODEL.md)
 
-要试这一版，请从上面的标签获取源码。市场和 [npm](https://www.npmjs.com/package/canvas-workbench) 按各自的发布版本安装。插件不收订阅费，外部服务按所选模型和账户计费。连接远程模型之前，请确认允许发送相应的素材。
+打开「设计模式」，新建项目后导入图片或 PSD。左侧「模型」里可分别连接图像、视频和音频服务，也可以让 Agent 协助填写服务信息。密钥只在本机填写。制作视频时，在画布的生成节点选择模型、分辨率和时长。
+
+插件不收订阅费，外部服务按所选模型和账户计费。连接远程模型之前，请确认允许发送相应的素材。
 
 - **一张参考图，多版提案**　让 Agent 每次都引用原图，用选区限定要处理的素材。画布支持批量导入 PSD 预览，展开对话时保留当前视图。
 - **改稿和交付**　识别文字后核对内容与位置，再导出 PSD、AI 或 SVG。图层、抠图和背景恢复取决于原图。与 Adobe 应用往返需要本机安装对应软件。
@@ -36,7 +38,7 @@
 - 一键完成分析、校准、提取、导出与上画布；按当前聊天工作目录保存，关闭窗口后可恢复。模型识别或复杂隐藏区域仍可能需要核对。
 - 当前聊天 Agent 可使用正式工具 `canvas_workbench` 操作指定对象，或传入文件夹批量抠图、拆 PSD/AI、局部编辑，完成后自动建立项目展示。见 [API 与用法](https://github.com/elangan1997-cmyk/canvas-workbench/blob/main/canvas-workbench/AUTOMATION-API.md)。
 - 分析使用当前聊天模型；图像重建使用工作台所选引擎，dsh-codex 默认 Image 2.5。整批额度、未知结果和失败恢复均受持久任务管理。
-- Windows 已完成代码、编码、路径及 COM 模拟回归；本版本新增拆层/后台功能尚无 Windows Adobe 实机验收。
+- Windows 版程序已在 Wine 下完成安装、文件处理与画布交互回归。原生 Windows 桌面、Adobe 实际联动和中文系统语音仍需真机验证。
 
 ### 🖼 对话旁的无限画布
 - 输入框上方一键切换**设计模式**,左侧对话、右侧画布并排工作。
@@ -50,7 +52,7 @@
 - **任何渠道都认**:agent 换工具、换通道(包括重试成功)写出的图,同样自动归档上画布;
 - **失败有兜底**:替换失败立即按视野放置;新图上画布后残留的失败占位**自动清除**,删除过的不复活;
 - **绝不重复**:文件名主干疑似比对 + **md5 字节级确认**,同名新生成放行、同一张图不重复;
-- **可关可调**:批量抽卡建议开启;不想要时在「更多 → 图像引擎设置」关闭,回到手动「加入画布」。
+- **可关可调**:批量抽卡建议开启;不想要时在左侧「模型 → 图像」关闭,回到手动「加入画布」。
 
 ### 📐 生图比例与数量
 聊天输入区、设计模式开关旁的比例芯片,点开是完整选择面板:
@@ -85,7 +87,7 @@
 ### 🔁 Photoshop / Illustrator 双向桥接
 - 画布点**「取 Ps 图层」「取 Ai 对象」**:把 PS/AI 里选中的图层直接拉进画布(约 2 秒)。
 - 画布选中图点**「→Ps」「→Ai」**:改完按格式归位,像素级对齐(PS 2025 / AI 2026 真机验收)。
-- 传输只靠本地文件夹握手,无端口无网络,CS6→2026 通用;Windows 走 COM 自动化,同样已实机验收。
+- Adobe 桥接通过本地目录交换文件，Windows 端使用 COM 自动化。实际可用性取决于应用版本和本机权限。
 
 ## 安装
 
@@ -99,11 +101,11 @@ dsh plugin --profile web add canvas-workbench
 
 中国大陆网络:插件管理器会自动回退到 registry.npmmirror.com 镜像,无需额外配置。
 
-1.9.42 起市场/npm 安装即全功能可用(依赖自动装齐);后续升级用画布内「更多 → 检查更新」一键完成,当天新版也能立即装。
+已安装的用户可以在画布的「更多 → 检查更新」中检查版本。市场与镜像的同步时间可能不同。
 
 ## 图片引擎(带什么 API 都行)
 
-画布右上角「更多 → 图像引擎设置」,两条路线自由切换,不锁定任何厂商:
+画布左侧「模型 → 图像」,两条路线自由切换,不锁定任何厂商:
 
 | 引擎 | 适合 | 说明 |
 |---|---|---|
@@ -114,26 +116,21 @@ dsh plugin --profile web add canvas-workbench
 
 引擎不会静默切换,状态面板实时显示安装/登录/凭据状态;你选的引擎/比例/数量升级也不丢(覆盖前自动留备份)。
 
-## 和云端订阅平台比?
+## 视频与音频
 
-对**核心链路——生图 → 编辑 → 交付**来说,是:
-
-- **成本**:开你自己的 API(国内大模型/企业网关/ChatGPT 订阅均可),按用量付费,没有平台订阅;去背景/OCR/转矢量/PSD 导出/文字重建是**本地工具链,零 API 成本**;
-- **数据**:画布即本地项目文件,生成图自动归档落盘,不上云;
-- **独有溢价**:图层级 **Photoshop/Illustrator 双向桥接**与**可编辑 PSD/AI/SVG 交付**——云端产品架构上做不到与本机 Adobe 图层级往返。
-
-不在当前范围的:团队云端协作、视频/动效、模板灵感生态——需要这些时配合云端平台使用(云端出概念稿,本地精修交付)。
+- 在图文画布选中参考图，点「送视频」，然后连接提示词、生成节点与输出。
+- 在视频节点切换模型时，可选的分辨率和时长会一起变化。本地运镜可使用 FFmpeg 导出视频。
+- 在左侧「模型 → 音频」配置配音服务。系统语音需要本机装有相应的语音包。
 
 ## 系统要求
 
-- DeepSeek Harness(DSH)**0.2.0 系正式桌面(推荐)或 0.1.7-rc 系内核**;新版会话 v4 格式、附件 API 与原生图片展示带均已适配。
-- 去背景 / OCR / 转矢量 / PSD 导出 / `.ai`/`.pdf` 预览依赖本机 Python 3.11(缺失时自动自举隔离环境);完全没有 Python 时画布仍可用,仅对应本地图片处理停用。
-- Adobe 桥接需已安装 Photoshop / Illustrator,**macOS 与 Windows 均已实机验收**(详见仓库 `WINDOWS-TEST-CHECKLIST.md`)。
-- npm 包不含 DSH 本体、Python 运行时、模型文件、账号或 API Key。
+- DeepSeek Harness 桌面或 Web 版。插件支持 macOS 和 Windows，部分功能依赖宿主版本。
+- 去背景、OCR、转矢量、PSD 导出和文档预览会用到本地 Python 环境，首次准备可能需要联网。预览 Illustrator 文件时，请在保存文件时开启 PDF 兼容选项。
+- Adobe 桥接需要安装相应的 Photoshop 或 Illustrator。npm 包不含 DSH 本体、独立安装器、Python 运行时、模型文件或 API 密钥。
 
 ## 数据与隐私
 
-所有文件都在你的本地项目目录与 `~/.dsh` 下:画布即项目文件,生成图即归档原图,素材库即本机素材目录。不云同步、不上传、不进 Git。
+项目、素材与设置保存在本机。使用远程模型时，相应的提示词、选中素材或视频首帧会按请求发送给所选服务商。使用「让 Agent 配置」时只提供服务信息，密钥在本机设置页填写。
 
 ## English summary
 

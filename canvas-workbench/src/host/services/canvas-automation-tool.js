@@ -128,7 +128,7 @@ const graphParameter = {
       drafts: { type: 'array', items: { type: 'string' }, description: 'storyboard 的无图分镜文案，最多 30 镜。' },
       mediaId: { type: 'string', description: '项目内已导入的视频编号，沿用已有值。' },
       output: { type: 'string', description: '项目内已有分镜导出文件名，仅保留文件名。' },
-      modelId: { type: 'string' }, modelVersion: { type: 'string' }, resolution: { type: 'string', enum: ['480p','720p','1080p'] },
+      modelId: { type: 'string' }, modelVersion: { type: 'string' }, resolution: { type: 'string', enum: ['480p','720p','1080p','4k'] },
       count: { type: 'integer' }, time: { type: 'number' }, duration: { type: 'number' },
       motion: { type: 'string', enum: videoMotions }, ratio: { type: 'string', enum: videoRatios }
     } } },
@@ -395,7 +395,7 @@ export function automationToolSpec(service, getContext) {
       }},
       model_id: { type: 'string', description: '视频模型使用 video_load.videoModels 返回的 id，或 local。' },
       model_version: { type: 'string', description: '指定 API 模型时传对应的 version。' },
-      resolution: { type: 'string', enum: ['480p', '720p', '1080p'], description: '仅限所选视频 API 支持的分辨率。' },
+      resolution: { type: 'string', enum: ['480p', '720p', '1080p', '4k'], description: '仅限所选视频 API 支持的分辨率。' },
       allow_remote: { type: 'boolean', description: '仅用户同意调用已选 API 并可能计费时使用。视频发送首帧与提示词，配音仅发送旁白文本和合成参数。' },
       node_ids: { type: 'array', items: { type: 'string' }, description: 'video_montage 使用 selectedVideos 的有序 nodeId 数组。video_join 使用，按顺序提供已完成的 output 节点 ID。' },
       node_id: { type: 'string', description: 'video_montage 重剪或单片配音提供已选视频节点的 nodeId。video_post 使用 selectedVideo.nodeId 或用户指定的已完成视频 ID，video_frame 使用 edit 节点，video_model 使用待生成的 output 节点，video_variant 使用已完成的原 output 节点。' },

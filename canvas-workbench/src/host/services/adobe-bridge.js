@@ -431,7 +431,7 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
    * ② 再尝试每个 Adobe 应用目录——macOS 下通常是 root 权限，写不进时返回 errors[].hint（可粘贴的 sudo 命令），
    *    真正装进菜单请用 installScriptsElevated（系统管理员密码弹窗）。host 路由与 CLI 共用。
    */
-  const installScripts = async () => {
+  const installScripts = async (onWriteDenied) => {
     const sourceDir = join(pluginRoot, 'adobe-bridge');
     for (const file of SCRIPT_FILES) if (!(await exists(join(sourceDir, file)))) throw new Error('插件缺少脚本文件：' + file);
     const userCopyDir = join(root, 'scripts');
@@ -460,6 +460,11 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
           for (const file of filesForApp(target.app)) await copyBridgeFile(join(sourceDir, file), join(dir, file));
           done.push(dir);
         } catch (err) {
+          // Windows 上 fs.access(W_OK) 不检查目录 ACL。保留实际复制失败的
+          // 目标，供用户主动选择的管理员安装流程一次性重试。
+          if (typeof onWriteDenied === 'function' && (err?.code === 'EPERM' || err?.code === 'EACCES')) {
+            onWriteDenied({ dir, app: target.app });
+          }
           // 目录不可写但该应用的脚本已全部在位（之前用管理员装过）→ 视为已安装，不算失败
           if (await allScriptsPresent(dir, filesForApp(target.app))) { done.push(dir); continue; }
           failure = err;
@@ -685,20 +690,22 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
       Windows 用 PowerShell `Start-Process -Verb RunAs` 弹 UAC（凭据同样由系统收集）。 */
   const installScriptsElevated = async () => {
     requireRemote();
+    const denied = [];
+    if (isWindows) {
+      const normal = await installScripts(target => denied.push(target));
+      if (!denied.length) return { elevated: false, ...normal };
+      await elevateCopyWindows(normal.userCopyDir, denied);
+      await log('install-scripts-elevated', { dirs: denied.map((d) => d.dir) });
+      return { elevated: true, ...(await installScripts()) };
+    }
     const userCopyDir = await ensureUserCopy();
     const targets = await findAdobeScriptDirs();
-    const denied = [];
     for (const target of targets) {
       for (const dir of target.dirs) {
         try { await mkdir(dir, { recursive: true }); await access(dir, fsConstants.W_OK); } catch (err) { if (err && (err.code === 'EACCES' || err.code === 'EPERM')) denied.push({ dir, app: target.app }); }
       }
     }
     if (!denied.length) return { elevated: false, ...(await installScripts()) };
-    if (isWindows) {
-      await elevateCopyWindows(userCopyDir, denied);
-      await log('install-scripts-elevated', { dirs: denied.map((d) => d.dir) });
-      return { elevated: true, ...(await installScripts()) };
-    }
     const shell = denied.map(({ dir, app }) => 'mkdir -p ' + shellQuote(dir) + ' && cp ' + filesForApp(app).map((f) => shellQuote(join(userCopyDir, f))).join(' ') + ' ' + shellQuote(dir + '/')).join(' && ');
     const osascript = await resolveExecutable('osascript');
     const result = await runProcess(osascript, ['-e', 'do shell script ' + JSON.stringify(shell) + ' with administrator privileges'], remoteWorkDir(), 180000);
@@ -743,7 +750,7 @@ export function createAdobeBridge({ pluginVersion, pluginRoot, previewUrl, home,
       const result = await runProcess(powershell, ['-NoProfile', '-EncodedCommand', psEncode(launcher)], workDir, 300000);
       if (result.exitCode === 2) throw new Error('已取消授权（UAC）');
       let outcome = null;
-      try { outcome = JSON.parse(await readFile(resultPath, 'utf8')); } catch {}
+      try { outcome = JSON.parse((await readFile(resultPath, 'utf8')).replace(/^\uFEFF/, '')); } catch {}
       if (result.exitCode !== 0 || !outcome || outcome.ok !== true) {
         const detail = outcome && Array.isArray(outcome.errors) && outcome.errors.length ? '：' + outcome.errors.join('；') : '';
         throw new Error('授权安装失败' + detail);

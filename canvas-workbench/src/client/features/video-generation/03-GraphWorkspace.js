@@ -117,6 +117,7 @@
       const surface = React.useRef(null), file = React.useRef(null), fileTarget = React.useRef(null);
       const videos = React.useRef(new Map()), drag = React.useRef(null), running = React.useRef(null);
       const [view, setView] = React.useState({ x: 0, y: 0, z: 1 });
+      const [railHeight,setRailHeight] = React.useState(720);
       const [delta, setDelta] = React.useState(null);
       const [menu, setMenu] = React.useState(null), [focus, focusId] = React.useState('');
       const [pins, setPins] = React.useState(()=>new Map());
@@ -210,7 +211,7 @@
         const el = surface.current;
         const left = parseFloat(getComputedStyle(el).getPropertyValue('--rail')) || 0;
         const extra = sequence.current && el.clientWidth < 980 ? (el.clientWidth < 536 ? 86 : 52) : 0;
-        const v = graphFrame(items, el.clientWidth - left, el.clientHeight - extra, max);
+        const v = graphFrame(items, el.clientWidth - left, el.clientHeight - extra, max,el.clientHeight<400);
         return { ...v, x: v.x + left };
       };
       // Keep the entire source group in frame when the chat drawer changes
@@ -234,8 +235,9 @@
         if (!el) return;
         if (!latest.current.focus && showPost(g)) return;
         const full = frame(latest.current.stacks.nodes);
-        if (full.z < (g.nodes.some(n => n.type === 'video' && n.output) ? .32 : .47) && g.nodes.length) {
-          const target = latest.current.stacks.byId.get(latest.current.focus) || g.nodes.find(n => n.type === 'storyboard') || g.nodes[0];
+        if (full.z < (el.clientWidth<590 ? .74 : g.nodes.some(n => n.type === 'video' && n.output) ? .32 : .47) && g.nodes.length) {
+          const target = graphReadingTarget(latest.current.stacks.nodes, latest.current.focus);
+          if (!target) return;
           if (el.clientWidth < 590) fit([target], 1.08);
           else setView({ z: .74, x: el.clientWidth / 2 - .74 * (target.x + graphTypes[target.type][2] / 2),
             y: el.clientHeight / 2 - .74 * (target.y + graphTypes[target.type][3] / 2) });
@@ -245,11 +247,7 @@
         const el = surface.current;
         if (!el) return;
         const next = frame(placed(items), max);
-        // Keep an explicitly centred clip clear of the view switcher when
-        // opening chat history. Manual panning and zooming still take priority.
-        if (items.length===1 && ['output','video'].includes(items[0].type)) {
-          followFilm.current = {items, view:next, single:true, max};
-        }
+        followFilm.current = {items, view:next, single:items.length===1, max, fitted:true};
         setView(next);
       };
       const center = () => ({ x: (surface.current.clientWidth / 2 - view.x) / view.z, y: (surface.current.clientHeight / 2 - view.y) / view.z });
@@ -270,17 +268,30 @@
         // A chat pane can expand and collapse repeatedly while an Agent works.
         // Keep the user's viewport centred instead of jumping to the first shot.
         let w = el.clientWidth, h = el.clientHeight;
+        if (h) setRailHeight(h);
         const resize = new ResizeObserver(() => {
           const nw = el.clientWidth, nh = el.clientHeight;
           if (!nw || !nh || (nw === w && nh === h)) return;
+          setRailHeight(nh);
+          if (nh>=560) setPane(v=>v==='tools'?'':v);
           const dx = nw-w, dy = nh-h;
           if (!w || !h) responsiveFit();
-          else if (!drag.current && followFilm.current?.view === latest.current.view) {
-            const {items, single, max} = followFilm.current;
+          else if (!drag.current && w>=590 && nw<590 && latest.current.stacks.nodes.length) {
             const {stacks,focus} = latest.current;
-            if (!single) fitFilm(items);
-            else if (focus && (focus===items[0].id || stacks.displayed.get(items[0].id)===focus) && stacks.byId.has(focus))
-              fit([stacks.byId.get(focus)], max);
+            const target = graphReadingTarget(stacks.nodes,focus);
+            fit([target],1.08);
+          } else if (!drag.current && followFilm.current?.view === latest.current.view) {
+            const {items, single, max, fitted} = followFilm.current;
+            const {stacks,focus} = latest.current;
+            if (fitted && w<590 && nw>=590 && frame(stacks.nodes).z>=.74) fit(stacks.nodes);
+            else if (!single && fitted) {
+              const current = items.map(n=>stacks.byId.get(n.id)).filter(Boolean);
+              if (current.length) fit(current,max);
+              else setView(v=>graphResizeView(v,dx,dy));
+            }
+            else if (!single) fitFilm(items);
+            else if ((!focus || focus===items[0].id || stacks.displayed.get(items[0].id)===focus) && stacks.byId.has(focus || items[0].id))
+              fit([stacks.byId.get(focus || items[0].id)], max);
             else setView(v => graphResizeView(v, dx, dy));
           }
           else if (!drag.current) setView(v => graphResizeView(v, dx, dy));
@@ -483,6 +494,11 @@
           && graph.edges.some(e => e.from === target.id && node(e.to)?.type === 'storyboard');
         const nextShots = linked ? shots.map(s => s.elementId === old ? { ...s, elementId: ids[0] } : s) : shots;
         commit({ ...graph, nodes: changed }, { shots: nextShots });
+        const next = !old && graph.edges.find(e=>e.from===target.id && node(e.to)?.type==='output');
+        if (next && surface.current?.clientWidth<590) {
+          setFocus(next.to);
+          fit([node(next.to)],1.08);
+        }
       };
       const putFrames = async (frames, parent, target, signal, check) => {
         const ids = [];
@@ -629,7 +645,7 @@
         const motion = graphNode('prompt', x, y, { content: text });
         commit({ nodes: [...graph.nodes, motion], edges: [...graph.edges, graphEdge(motion.id, target.id)] });
         close(); setHideLines(false);
-        fit([motion, target], 1.08);
+        fit(surface.current.clientWidth < 590 ? [target] : [motion, target], 1.08);
       };
       const press = (e, mode, id) => {
         if (wall || (mode !== 'pan' && frozen) || e.button > 1 || drag.current) return;
@@ -687,7 +703,7 @@
         }
         if (e.key === 'Escape') {
           e.stopPropagation();
-          if (pane==='voice') { setPane(''); return; }
+          if (pane==='voice' || pane==='tools') { setPane(''); return; }
           if (reviewing && !modal && !picker) { locate(node(focus)); return; }
           if (wall && !modal && !picker) enterWall(false);
           if (!modal && !picker && !menu && !pane && !wire && !wall) setOrder([]);
@@ -730,6 +746,7 @@
       const renderImage = n => {
         const item = source(n.elementId), ids = n.elementIds || (item ? [item.id] : []);
         const parent = inputs(n)[0];
+        const linked = graph.edges.find(e=>e.from===n.id && node(e.to)?.type==='output');
         return E(React.Fragment, null,
           item ? E('button', { className: 'vg-cover', onClick: () => setModal({ image: item }), title: '查看原图' },
             E('img', { src: item.url, alt: item.name, draggable: false }), E('i', null, benchIcon('zoom', 14)))
@@ -740,7 +757,9 @@
           E('div', { className: 'vg-row' },
             parent && ['video','output'].includes(parent.type) ? btn('refresh', '重新取当前帧', () => capture(parent, false, n), '重新取帧', { disabled: frozen })
               : btn('assets', '选择参考素材', () => openPicker(n), ids.length ? '换图' : '选图', { disabled: frozen }),
-            plus(n, 'edit', '图生图', 'spark'), btn('film', '连接到视频', () => add('output', n), '视频', { disabled: frozen })));
+            plus(n, 'edit', '图生图', 'spark'),
+            linked ? btn('film','打开相连的视频节点',()=>locate(node(linked.to)),'去视频', {title:'打开相连的视频节点，点右侧加号可新增分支'})
+              : btn('film','连接到视频',()=>add('output', n),'做视频', {disabled:frozen})));
       };
       const renderPrompt = n => {
         const isEdit = n.type === 'edit';
@@ -834,16 +853,21 @@
           main && fields.ratio ? { ratio: fields.ratio } : {});
         const selectModel = id => {
           if (id === 'add') return configureVideo();
-          const api = catalog?.models.find(v => v.id === id);
-          const duration = api ? api.defaultDuration : Math.min(model?.maxSeconds || 15, n.duration || 3);
-          change(n.id, { modelId: id, modelVersion: api?.version, resolution: api?.defaultResolution, duration });
+          const patch = graphSwitchVideoModel(id, catalog, model, n);
+          if (!patch) return setMessage('该视频模型已移除，请重新选择。');
+          change(n.id, patch);
         };
         const available = output && !choice.stale && (choice.api || model);
         const engine = choice.api ? choice.api.name : model?.label || 'ComfyUI';
         const hasPrompt = output && (linkedText(n) || (main && shots[0]?.prompt) || '').trim();
-        const localSize = choice.size || '工作流';
-        const direct = output && inputs(n).filter(v => v.type === 'image' && v.elementId).length;
-        const item = source(direct ? inputs(n).find(v => v.type === 'image' && v.elementId)?.elementId : main ? shots[0]?.elementId : null);
+        const motionOnly = !choice.stale && !choice.api && !model;
+        const localSize = motionOnly ? (choice.ratio==='1:1' ? '960×960' : '720p') : choice.size || '工作流';
+        const refs = output ? inputs(n).filter(v=>v.type==='image') : [];
+        const reference = refs.find(v=>v.elementId) || refs[0];
+        const item = source(main ? shots[0]?.elementId : reference?.elementId);
+        const direct = !!reference && !!item;
+        const posterLabel = main ? shots.length ? '预览分镜' : '等待分镜画面' :
+          item ? '查看视频参考图' : reference ? '选择视频参考图' : '连入图片或分镜';
         return E(React.Fragment, null,
           activeTask ? E('div',{className:'dsh-pending vg-pending'},
             E(GraphActivityTime, {key:activeTask.startedAt, start:activeTask.startedAt, title:pendingTitle,
@@ -853,10 +877,12 @@
             onPointerDownCapture: () => setFocus(n.id), onFocus: () => setFocus(n.id),
             register: el => el ? videos.current.set(n.id, el) : videos.current.delete(n.id),
             onError: () => setMessage('视频无法预览，请确认源文件可用，或改用 H.264 MP4') })
-            : E('button', { className: 'vg-poster', disabled: frozen || !main || !shots.length, onClick: () => preview() },
+            : E('button', { className: 'vg-poster','aria-label':posterLabel,title:posterLabel,
+                disabled:frozen || !(main && shots.length || reference),
+                onClick:()=>main ? preview() : item ? setModal({image:item}) : openPicker(reference) },
               item && E('img', { src: item.url, alt: '' }),
               item ? main && shots.length ? E('i', null, benchIcon('play', 19)) : null :
-                E('span', null, benchIcon('film', 26), main ? '等待分镜画面' : inputs(n).some(v => v.type === 'image') ? '等待参考图片' : '连入图片或分镜')),
+                E('span', null, benchIcon(reference?'assets':'film', 26),posterLabel)),
           src && details && E('div',{className:'vg-cut-actions'},
             E('button', { type: 'button', className:'vg-cut-summary', 'aria-label':'剪辑详情 · ' + labelFor(n),
               onClick:() => setModal({ montage: {...details,target:n} }) }, benchIcon('stack', 14), '剪辑详情',
@@ -867,37 +893,39 @@
             btn('stack', '均匀提取五帧', () => capture(n, true), '抽取 5 帧', { disabled: frozen }),
             btn('chat', 'AI 后期', () => askAgent(n), 'AI 后期', { className: 'vg-post', disabled: frozen, 'aria-pressed': clipId === n.id })),
           output && E('div', { className: 'vg-row vg-engine' },
-            E('select', { 'aria-label': '视频模型', title: choice.stale ? '原配置有变动，请重新选择' : engine,
+            E('span',null,'模型'),
+            E('select', { 'aria-label': '视频模型', title: choice.stale ? '原配置有变动，请重新选择' : motionOnly ? '本机 ComfyUI 未连接，仍可本地导出无声视频' : engine,
               value: choice.stale ? 'stale' : choice.id, disabled: frozen, onChange: e => selectModel(e.target.value) },
               choice.stale && E('option', { value: 'stale', disabled: true }, '设置已变更，请重选'),
-              E('option', { value:'local' }, (model?.label || 'ComfyUI') + (model ? ' · 本机' : ' · 未启动')),
-              (catalog?.models || []).map(m => E('option', { key:m.id, value:m.id }, m.name + ' · API')),
+              E('option', { value:'local' }, model ? engine + ' · 本机' : '本地运镜 · 无需 API'),
+              (catalog?.models || []).map(m => E('option', { key:m.id, value:m.id }, m.name + (m.capabilitySource === 'fallback' ? ' · 通用档位' : ' · API'))),
               E('option', { value:'add' }, '＋ 配置视频 API…')),
             btn('settings','配置视频模型', configureVideo, null, { disabled: !!busy })),
           output && E('div', { className:'vg-row vg-video-params' },
+            E('span',null,'画幅'),E('span',null,'分辨率'),E('span',null,'时长'),
             E('select', { disabled: frozen || choice.stale, 'aria-label': '视频画幅', title:'生成画幅', value: choice.ratio,
               onChange: e => update({ ratio: e.target.value }) },
               ['16:9','9:16','1:1'].map(r => E('option', { key: r, value: r }, r))),
             E('select', { disabled: frozen || !choice.api || choice.stale, 'aria-label': '视频分辨率',
-              title:choice.api ? '视频分辨率' : '分辨率由本机工作流决定', value: choice.resolution || '',
+              title:choice.api ? '视频分辨率' : motionOnly ? '本地导出按画幅确定分辨率' : '分辨率由本机工作流决定', value: choice.resolution || '',
               onChange: e => update({ resolution: e.target.value }) },
-              choice.api && !choice.stale ? choice.api.resolutions.map(r => E('option', { key:r, value:r }, r)) :
+              choice.api && !choice.stale ? choice.resolutions.map(r => E('option', { key:r, value:r }, r === '4k' ? '4K' : r)) :
                 E('option', { value:'' }, choice.stale ? '—' : localSize)),
             E('select', { disabled: frozen || choice.stale, 'aria-label':'视频时长', title:'当前镜头时长', value: choice.duration,
               onChange: e => update({ duration:+e.target.value }) },
-              !choice.lengths.includes(choice.duration) && E('option',{value:choice.duration,disabled:true},'选时长'),
+              !choice.lengths.includes(choice.duration) && E('option',{value:choice.duration,disabled:true},choice.stale ? '—' : '选时长'),
               choice.lengths.map(v => E('option',{key:v,value:v},v + ' 秒')))),
           output && E('div', { className:'vg-row vg-generate' },
             !!direct && E('select', { 'aria-label':'单图运镜', title:'仅用于本地运镜导出，不影响模型生成', value:n.motion || 'push', disabled:frozen,
               onChange:e => change(n.id, { motion:e.target.value }) },
               Object.entries(motionNames).map(([v,label]) => E('option',{key:v,value:v},label))),
-            btn('export','本地运镜导出 MP4', () => render(n), localRender ? '导出中' : direct ? '运镜' : '分镜导出',
-              { title:'仅用图片运镜导出无声 MP4，不调用视频模型', disabled: frozen || !!state.error || !(direct || main && shots.length) }),
+            btn('export','本地运镜导出 MP4', () => render(n), localRender ? '导出中' : direct ? '本地导出' : '分镜导出',
+              { className:motionOnly && item ? 'vg-primary' : '', title:'用图片运镜导出无声 MP4，不调用视频模型。分辨率随画幅确定。', disabled: frozen || !!state.error || !(direct || main && shots.length) }),
             available ? btn('spark', '用首张图在 ' + engine + ' 生成视频', () => prepareGeneration(n, choice),
               activeModel ? '生成中' : !choice.api && model?.busy ? '占用中' : !hasPrompt && item ? '写提示词' : choice.api ? 'API 生成' : '生成视频',
               { className:'vg-primary', title:(main ? '仅生成分镜首镜 · ' : '') + engine + (choice.api ? ' · 可能计费' : ''),
                 disabled:frozen || (!choice.api && model?.busy) || !item || !!state.error })
-            : btn('plus','打开视频模型设置', configureVideo, choice.stale ? '模型设置' : '接入 API', {className:'vg-primary',disabled:!!busy})));
+            : btn('plus','打开视频模型设置', configureVideo, choice.stale ? '模型设置' : '接入 API', {className:choice.stale?'vg-primary':'',disabled:!!busy})));
       };
       const openShotBranch = (n, s, prompt) => {
         const leaf = graph.nodes.find(v => s?.id && v.type === 'shot' && v.shotId === s.id && graph.edges.some(e => e.from === n.id && e.to === v.id));
@@ -1082,7 +1110,8 @@
           return overlay('用视频 API 生成一条视频', E('div', { className:'vg-bill' },
             E('div', null, E('img', { src: job.ref.url, alt:'即将发送的首帧' }), E('div', null,
               E('strong', null, api.name), small(api.model), small(api.baseUrl))),
-            E('b',null,ratio + '　' + resolution + '　' + duration + ' 秒'),
+            E('b',null,ratio + '　' + (resolution === '4k' ? '4K' : resolution) + '　' + duration + ' 秒'),
+            api.capabilitySource === 'fallback' && small('当前使用通用档位，请先核对服务商支持的分辨率和时长。'),
             E('p',{className:'vg-scroll'}, job.prompt),
             small(changed ? '模型设置已变更，请取消后重新选择' : '将向该服务发送一张首帧和以上提示词，可能产生费用。首帧按画幅居中裁切。')),
             E(React.Fragment, null, btn(null, '取消生成', close, '取消'),
@@ -1164,10 +1193,10 @@
         if (frozen || graph.nodes.length) return;
         const choices = picked.length ? picked : sources.filter(v => !/\.(psd|ai)$/i.test(v.name));
         const ids = choices.slice(0, key === 'board' ? 6 : 1).map(v => v.id);
-        const next = graphStarter(key, key === 'image' && !picked.length ? [] : ids);
+        const next = graphStarter(key, ['image','video'].includes(key) && !picked.length ? [] : ids);
         for (const n of next.nodes) if (n.type === 'output') Object.assign(n, defaultVideo());
         close(); commit(next);
-        const target = next.nodes.find(v => v.type === (key === 'board' ? 'prompt' : key === 'image' ? 'edit' : '')) || next.nodes[0];
+        const target = next.nodes.find(v => v.type === (key === 'board' ? 'prompt' : key === 'image' ? 'edit' : '')) || graphReadingTarget(next.nodes);
         setFocus(target.id);
         fit(surface.current.clientWidth < 590 ? [target] : next.nodes, 1.08);
         if (key === 'board' && choices.length > 6) setMessage('已使用前 6 张参考图，点「换图」可以重新选图');
@@ -1178,13 +1207,13 @@
       };
       const intro = () => E('div', { className: 'vg-intro vg-scroll' },
         E('div', null,
-          E('strong', null, '从哪里开始？'),
-          E('p', null, picked.length ? '已选择 ' + picked.length + ' 张画布图片' : '双击空白处添加节点，或把图片、视频拖进来'),
+          E('strong', null, picked.length ? '想用选中的图片做什么？' : '选择视频制作方式'),
+          E('p', null, picked.length ? '已选 ' + picked.length + ' 张图片，点下方操作开始' : '选择一种操作，画布会帮你连好步骤。也可以直接拖入图片或视频。'),
           E('div', { className: 'vg-starts' }, [
-            ['board','stack','智能分镜','写创意，拆镜头'],
-            ['image','spark',picked.length ? '图生图' : '生成图片',picked.length ? '用选中的图改图' : '用提示词出图'],
-            ['video','film','图片转视频','选图，设置运镜'],
-            ['capture','assets','视频取帧','截取画面再改图']
+            ['video','film','图片转视频',picked.length>1 ? '使用第一张选图' : '本地或 AI 生成'],
+            ['board','stack','智能分镜','把创意拆成镜头'],
+            ['capture','assets','视频取帧','截取画面再改图'],
+            ['image','spark',picked.length ? '图生图' : '生成图片',picked.length ? '用选中的图改图' : '用提示词出图']
           ].map(([key,icon,name,note]) => E('button', { key, 'data-start': key, disabled: frozen,
             onClick: () => starter(key) }, E('i', null, benchIcon(icon, 23)), E('b', null, name), small(note)))),
           E('div', { className: 'vg-begin' },
@@ -1498,27 +1527,47 @@
         onClick:e=>{e.stopPropagation();openVersion(t.node);}},
         card && t.total>1 ? E(React.Fragment,null,benchIcon('stack',13),t.total+' 版') :
           E(React.Fragment,null,E('b',null,'V'+t.number),t.latest && t.total>1 && E('span',null,'最新'),benchIcon('down',11)));
-      const rail = () => E('nav', { className: 'vg-rail vg-scroll', 'aria-label': '节点工具' },
+      const zoomTools = () => E('nav', { className:'vg-tools vg-zoom','aria-label':'画布视图' },
+        btn('undo', '撤销上次节点操作', undo, null, { disabled: !history.length || frozen }),
+        btn('redo', '重做节点操作', redo, null, { disabled: !future.length || frozen }),
+        E('i'), btn('layout', '整理节点', layoutNodes, null, { disabled: frozen || !nodes.length }),
+        btn(hideLines ? 'disconnect' : 'graph', hideLines ? '显示节点连线' : '隐藏节点连线', toggleLines, null, { 'aria-pressed': hideLines }),
+        E('i'),btn('minus', '缩小节点', () => zoom(.83)), btn(null, '恢复原始大小', () => zoom(1 / view.z), Math.round(view.z * 100) + '%'),
+        btn('plus', '放大节点', () => zoom(1.2)), btn('fit', '查看所有节点', () => locate()));
+      // Keep a single instance of each control. When space is tight, move
+      // secondary tools to a labelled drawer instead of clipping the rail.
+      const extraTools=[];
+      const fold = (button, minimum=560) => {
+        if (railHeight>=minimum) return button;
+        extraTools.push(React.cloneElement(button,{key:button.props['aria-label'],
+          onClick:e=>{setPane('');button.props.onClick(e);}}));
+        return null;
+      };
+      const rail = E('nav', { className: 'vg-rail vg-scroll', 'aria-label': '节点工具' },
         btn('plus', '添加节点', () => openPane('add'), '添加', { className: 'vg-create', 'aria-expanded': pane === 'add', disabled: frozen }),
         btn('assets', '从图文画布选择素材', () => openPicker(null), '素材', { disabled: frozen }),
-        btn('stack', '节点列表', () => openPane('list'), '节点', { 'aria-expanded': pane === 'list', disabled: !board }),
+        fold(btn('stack', '节点列表', () => openPane('list'), '节点', { 'aria-expanded': pane === 'list', disabled: !board }),360),
         btn('import', '导入图片或视频', () => browse(null), '导入', { disabled: frozen }),
-        btn('transfer','传送到图文画布',()=>sendToImage(targets),'送图文',{
-          disabled:frozen,className:targets.length?'is-linked':'',title:targets[0]?.type==='image'?'定位到图文中的原图':clipIds.length?'把所选视频的当前帧传送到图文':'选中参考图或视频后传送到图文'}),
-        picked.length > 0 && btn('board', '使用图文选区', () => {
+        fold(btn('transfer','传送到图文画布',()=>sendToImage(targets),'送图文',{
+          disabled:frozen,className:targets.length?'is-linked':'',title:targets[0]?.type==='image'?'定位到图文中的原图':clipIds.length?'把所选视频的当前帧传送到图文':'选中参考图或视频后传送到图文'}),410),
+        picked.length > 0 && fold(btn('board', '使用图文选区', () => {
           const ids = selected.filter(id=>source(id));
           if (ids.length>30) return setMessage('一次最多使用 30 张，请先调整图文选区');
           const found = graphTransferTarget(graph,ids);
           if (found) locate(found); else useImages(null,ids);
-        }, '选区 ' + picked.length, { disabled: frozen }),
+        }, '选区 ' + picked.length, { disabled: frozen }),465),
         E('i', null),
         btn('mic', '配音与试听', () => openVoice(), '配音', {disabled:frozen,'aria-expanded':pane==='voice'}),
-        btn('trash', '视频回收站', openBin, '回收站', { disabled: frozen }),
-        btn('keys', '画布快捷键', () => openPane('help'), '快捷键', { 'aria-expanded': pane === 'help' }),
+        fold(btn('trash', '视频回收站', openBin, '回收站', { disabled: frozen })),
+        fold(btn('keys', '画布快捷键', () => openPane('help'), '快捷键', { 'aria-expanded': pane === 'help' })),
         btn('settings', '模型设置', configureVideo, '模型', { disabled: !!busy, title:'图像、视频与音频 API 设置' }),
-        btn(dim ? 'day' : 'night', dim ? '切换为浅色画布' : '切换为深色画布', toggleDim, dim ? '浅色' : '深色'));
+        fold(btn(dim ? 'day' : 'night', dim ? '切换为浅色画布' : '切换为深色画布', toggleDim, dim ? '浅色' : '深色')),
+        railHeight<560 && btn('more','更多视频工具',()=>openPane('tools'),'更多',{'aria-expanded':pane==='tools'}));
       const drawer = () => {
         if (!pane) return;
+        if (pane==='tools') return E('aside',{className:'vg-drawer vg-scroll vg-other','aria-label':'更多视频工具'},
+          E('header',null,E('strong',null,'更多视频工具'),btn('close','关闭侧栏',close)),
+          railHeight<400 && zoomTools(),extraTools);
         if (pane==='voice') {
           const prior = selectedClip && montageInfo(selectedClip);
           const lines = Array.isArray(prior?.narration) ? prior.narration.filter(v=>typeof v==='string').slice(0,12) : [];
@@ -1620,6 +1669,14 @@
           E('b',null,String(i+1).padStart(2,'0')),E('span',null,draftFilm.narration[i] || labelFor(source))))),
         small(activity.message), E('span',{className:'vg-port vg-in'}));
 
+      const stepButton = direction => {
+        if (wall || stacks.nodes.length<2) return null;
+        const target = graphStep(stacks.nodes,focus,direction);
+        const name = direction>0 ? '下一个节点' : '上一个节点';
+        return btn(direction>0 ? 'right' : 'left', name, ()=>locate(target), null, {
+          className:'vg-step',title:name+' · '+labelFor(target)
+        });
+      };
       return E('section', { ref: surface, className: 'vg', 'data-dim': String(dim), 'data-wall': String(wall), tabIndex: 0, 'aria-label': '视频节点画布',
         onKeyDown: onKey, onBlur: () => { typing.current = null; }, onPointerDown: e => press(e, 'pan'), onPointerMove: move, onPointerUp: end, onPointerCancel: end,
         onContextMenu: e => { if (wall || e.target.closest('textarea,input,video,.vg-rail,.vg-drawer,.vg-overlay,.vg-tools,.vg-mode')) return;
@@ -1642,18 +1699,14 @@
             E('path', { className: 'vg-wire', d: graphCurve(graphPort(node(wire.from), false), wire.end) })),
           stacks.nodes.map(renderNode),previewCard),
         !wall && board && !nodes.length && intro(),
-        rail(), drawer(), gallery(),
+        rail, drawer(), gallery(),
         E('nav', { className: 'vg-mode', 'aria-label': '切换视图' },
+          stepButton(-1),
           btn('graph','节点画布', () => reviewing ? returnToCanvas(node(focus)) : enterWall(false), '画布', { 'aria-pressed': !wall }),
           btn('arrange','作品视图', () => enterWall(true), '作品', { 'aria-pressed': wall===true }),
-          !!versions.items.size && btn('stack','视频版本', () => openVersion(), '版本', { 'aria-pressed': reviewing })),
-        !wall && E('nav', { className: 'vg-tools vg-zoom', 'aria-label': '画布视图' },
-          btn('undo', '撤销上次节点操作', undo, null, { disabled: !history.length || frozen }),
-          btn('redo', '重做节点操作', redo, null, { disabled: !future.length || frozen }),
-          E('i'), btn('layout', '整理节点', layoutNodes, null, { disabled: frozen || !nodes.length }),
-          btn(hideLines ? 'disconnect' : 'graph', hideLines ? '显示节点连线' : '隐藏节点连线', toggleLines, null, { 'aria-pressed': hideLines }),
-          E('i'),btn('minus', '缩小节点', () => zoom(.83)), btn(null, '恢复原始大小', () => zoom(1 / view.z), Math.round(view.z * 100) + '%'),
-          btn('plus', '放大节点', () => zoom(1.2)), btn('fit', '查看所有节点', () => locate())),
+          !!versions.items.size && btn('stack','视频版本', () => openVersion(), '版本', { 'aria-pressed': reviewing }),
+          stepButton(1)),
+        !wall && railHeight>=400 && zoomTools(),
         !wall && E('div', { className: 'vg-state' }, E('i', { className: state.error ? 'failed' : state.pending ? 'saving' : '' }),
           state.error ? '同步失败' : !board ? '读取分镜' : state.pending ? '保存中' : board.graph ? '节点已保存' : '节点画布'),
         !wall && graph.edges.some(e => e.id === focus) ? E('div', { className: 'vg-tools vg-tip' },

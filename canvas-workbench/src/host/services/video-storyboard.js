@@ -11,6 +11,7 @@ import { parseImageHeaderSize } from '../../shared/utils/image-metadata.js';
 import { MAX_IMAGE_BYTES, MAX_SOURCE_BYTES, sniffImageMime } from '../../shared/utils/image-types.js';
 import { isVideoMediaId, isStoryboardFile } from './video-media.js';
 import { listVideoTrash, prepareVideoTrash } from './video-trash.js';
+import { videoResolutions } from './video-capabilities.js';
 
 const execute = promisify(execFile);
 const sizes = new Map([['16:9', [1280, 720]], ['9:16', [720, 1280]], ['1:1', [960, 960]]]);
@@ -69,7 +70,7 @@ function normalizeGraph(graph) {
         case 'modelId':
         case 'modelVersion': valid = type === 'output' && typeof value === 'string' &&
           ((key === 'modelId' && value === 'local') || /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value)); break;
-        case 'resolution': valid = type === 'output' && ['480p','720p','1080p'].includes(value); break;
+        case 'resolution': valid = type === 'output' && videoResolutions.includes(value); break;
       }
       if (!valid) fail(title + '的 ' + key + ' 无效');
       result[key] = Array.isArray(value) ? [...value] : value;

@@ -56,7 +56,7 @@ test('effectiveApiBase：设置改过默认地址时优先设置，否则用旧 
   assert.equal(effectiveApiBase({ apiBaseUrl: '' }, { baseUrl: '' }), DEFAULT_API_BASE_URL);
 });
 
-test('settings 读写：缺文件给默认值；写入 0600 并可读回', async () => {
+test('settings 读写：缺文件给默认值，按平台验证写入并读回', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-home-'));
   const prev = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -73,8 +73,11 @@ test('settings 读写：缺文件给默认值；写入 0600 并可读回', async
     assert.equal((await writeImageEngineSettings({ imageCount: 4 })).imageCount, 4);
     assert.equal((await writeImageEngineSettings({ imageCount: 99 })).imageCount, 1);
     assert.equal((await writeImageEngineSettings({ imageSize: 'bogus' })).imageSize, 'auto');
-    const mode = (await stat(imageEngineSettingsPath())).mode & 0o777;
-    assert.equal(mode, 0o600);
+    const info = await stat(imageEngineSettingsPath());
+    assert.ok(info.isFile());
+    // win32 的 mode 不表示 NTFS ACL。读写回环在两种平台都必须通过。
+    if (process.platform === 'win32') assert.equal(info.mode & 0o600, 0o600);
+    else assert.equal(info.mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await readFile(imageEngineSettingsPath(), 'utf8')), next);
     assert.deepEqual(await readImageEngineSettings(), next);
   } finally {

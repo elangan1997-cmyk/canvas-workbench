@@ -10,6 +10,7 @@ import { parseImageHeaderSize } from '../../shared/utils/image-metadata.js';
 import { MAX_IMAGE_BYTES, sniffImageMime } from '../../shared/utils/image-types.js';
 import { importVideo } from './video-media.js';
 import { findFFmpeg } from './video-storyboard.js';
+import { listedVideoCapabilities } from './video-capabilities.js';
 
 export class VideoProviderError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -132,7 +133,7 @@ export function requestSpeech({ profile, body, signal, transport = transportRequ
 }
 
 function sizeFor(ark, { ratio, resolution }) {
-  const dims = { '480p': [854,480,640], '720p': [1280,720,960], '1080p': [1920,1080,1440] }[resolution];
+  const dims = { '480p': [854,480,640], '720p': [1280,720,960], '1080p': [1920,1080,1440], '4k': [3840,2160,2880] }[resolution];
   if (!Array.isArray(dims) || !['16:9','9:16','1:1'].includes(ratio)) fail('不支持该视频尺寸', 400);
   const [w, h, square] = dims;
   return ratio === '1:1' ? Array(2).fill(ark ? square : h) : ratio === '16:9' ? [w,h] : [h,w];
@@ -203,8 +204,11 @@ export async function testVideoConnection(options) {
   return guarded(options, 15000, async api => {
     const ark = options.profile.protocol === 'ark';
     const value = await api.json(ark ? arkPath + '?page_size=1' : '/models');
-    if (![value.items, value.data, value.data?.items, value.models, value].some(Array.isArray))
-      fail('服务没有返回预期列表，请核对协议、地址和查询权限');
+    const items = [value.items, value.data, value.data?.items, value.models, value].find(Array.isArray);
+    if (!items) fail('服务没有返回预期列表，请核对协议、地址和查询权限');
+    // Ark's endpoint is a job list, not a capability declaration.
+    const capabilities = !ark && listedVideoCapabilities(items, options.profile.model);
+    if (capabilities) return {ok:true, capabilities, message:'连接成功，已识别模型支持的生成选项。保存后在画布上选择。'};
     return { ok:true, message:'已连接列表接口，未提交生成任务。模型权限以实际生成为准。' };
   });
 }

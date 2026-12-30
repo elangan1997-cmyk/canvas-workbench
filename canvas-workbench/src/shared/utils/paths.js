@@ -1,6 +1,13 @@
 // 自 lib/index.js 机械迁移（v1.8 Phase 2），函数体逐字未改。
 import { expandUserPath, isAbsolutePath } from '../../../lib/platform.js';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Windows also reserves device names with extensions. Keep the browser
+// check in 01-FirstSteps.js in sync via windows-portable-paths.test.mjs.
+export function isWindowsDeviceName(name) {
+  return /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(String(name || '').trim());
+}
 
 function expandHome(p) {
   return expandUserPath(p);
@@ -11,7 +18,7 @@ function normalizeLocalPath(value) {
   if (/^file:\/\//i.test(path)) {
     try {
       const parsed = new URL(path);
-      if (!parsed.hostname || parsed.hostname === 'localhost') path = decodeURIComponent(parsed.pathname);
+      if (!parsed.hostname || parsed.hostname === 'localhost') path = fileURLToPath(parsed);
     } catch (err) {}
   }
   return expandHome(path);

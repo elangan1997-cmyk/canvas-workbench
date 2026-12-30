@@ -1,16 +1,30 @@
     // Keep each visited form mounted until the window closes. In particular,
     // switching categories must not lose an unsaved key or fetch another one.
-    function CanvasModelSettings({ category, onSelect, onClose, imageBusy, children, setup, setSetup, loadingImage, onAsk }) {
+    function CanvasModelSettings({ category, onSelect, onClose, imageBusy, imageSaved, children, setup, setSetup, loadingImage, onAsk }) {
       const E = React.createElement;
       const dialog = React.useRef(null);
       const [visited, setVisited] = React.useState(() => new Set([category]));
       const [writing, setWriting] = React.useState(false);
       const cancelDelete = React.useRef(null);
+      // Keep only category flags here. A provider key stays in its own field.
+      const [dirty, setDirty] = React.useState({});
+      const [discard, setDiscard] = React.useState(null);
+      const mark = (id, value=true) => setDirty(v=>v[id]===value?v:{...v,[id]:value});
+      React.useLayoutEffect(()=>{ if(setup?.category) mark(setup.category); },[setup]);
+      React.useLayoutEffect(()=>{ if(imageSaved) mark('image',false); },[imageSaved]);
+      const pendingChanges = id => dirty[id] ||
+        !!dialog.current?.querySelector('.cw-setup[data-for="'+id+'"] input[type=password]')?.value;
+      const guard = (ids, finish) => {
+        const pending = ids.filter(pendingChanges);
+        if (pending.length) setDiscard({ids:pending,finish});
+        else finish();
+      };
       const locked = imageBusy || writing;
       const close = () => {
         if (locked) return;
-        if (cancelDelete.current) cancelDelete.current();
-        else onClose();
+        if (discard) return setDiscard(null);
+        if (cancelDelete.current) return cancelDelete.current();
+        guard(Array.from(visited), onClose);
       };
       React.useLayoutEffect(() => {
         const element = dialog.current;
@@ -35,26 +49,41 @@
         ['voice', 'mic', '音频', '语音合成与配音']
       ];
       const panel = (id, Component) => visited.has(id) && E(Component, {
-        active: category === id, setWriting, cancelDelete, setup, setSetup
+        active: category === id, setWriting, cancelDelete, setup, setSetup,
+        saved:()=>mark(id,false), back:fn=>dirty[id] ? guard([id],fn) : fn()
       });
       return E('dialog', { className:'cw-model-dialog', 'aria-label':'模型设置', ref:dialog,
+        onChangeCapture:e=>{
+          if(e.target.closest('.cvp-dialog fieldset,.dsh-canvas-engine-options,.dsh-canvas-engine-setup')) mark(category);
+        },
         onCancel:e => { e.preventDefault(); close(); }, onKeyDown:e => e.stopPropagation() },
         E('style', null, videoModelSettingsCss + modelSetupCss),
         E('div', { className:'cw-model-head' },
           E('strong', null, '模型设置'),
           E('div', { className:'cw-model-nav', role:'group', 'aria-label':'模型类型' },
             groups.map(([id, icon, title, description]) => E('button', {
-              type:'button', key:id, title:description, 'aria-pressed':category === id,
+              type:'button', key:id, title:description + (dirty[id]?' · 有未保存的修改':''), 'aria-pressed':category === id,
+              'data-edited':!!dirty[id],
               disabled:locked, onClick:() => { if (category !== id) onSelect(id); }
             }, benchIcon(icon, 16), title))),
           E('button', { className:'cw-model-close', type:'button', 'aria-label':'关闭模型设置',
             disabled:locked, onClick:close }, benchIcon('close', 17))),
-        E(ModelSetupBar, {key:category, category, disabled:locked || category === 'image' && loadingImage,
-          onAsk:id => Array.from(dialog.current.querySelectorAll('input[type=password]')).some(el => el.value)
-            ? '设置中有未保存的密钥，请先保存或清空，再切换到聊天。' : onAsk(id), onFill:setSetup}),
-        children,
+        groups.map(([id]) => visited.has(id) && E(ModelSetupBar, {key:id,category:id,active:id===category,
+          disabled:locked || id==='image' && loadingImage, dirty:dirty[id],
+          onAsk:kind => Array.from(visited).some(pendingChanges)
+            ? '还有未保存的设置。请先保存或取消修改，再切换到聊天。' : onAsk(kind),onFill:setSetup})),
+        children(close),
         panel('video', VideoModelSettings),
-        panel('voice', VoiceModelSettings));
+        panel('voice', VoiceModelSettings),
+        discard && E(WorkbenchDialog,{label:'放弃未保存的修改',className:'cw-discard',onClose:()=>setDiscard(null)},
+          E('h2',null,'还有未保存的修改'),
+          E('p',null,groups.filter(([id])=>discard.ids.includes(id)).map(g=>g[2]).join('、')+
+            '设置有改动。放弃后，本次填写的内容会丢失，已保存的配置会保留。'),
+          E('footer',null,E('button',{onClick:()=>setDiscard(null)},'继续编辑'),
+            E('button',{onClick:()=>{
+              discard.ids.forEach(id=>mark(id,false));
+              setDiscard(null); discard.finish();
+            }},'放弃修改'))));
     }
     function useModelPanel(active, busy, deleting, setDeleting, setWriting, cancelDelete) {
       React.useLayoutEffect(() => {
@@ -72,8 +101,7 @@
       React.useLayoutEffect(() => {
         if (!active || !setup || !config || busy) return;
         pendingKey.current = setup.apiKey || '';
-        const onlyKey = setup.apiKey && !setup.baseUrl && !setup.model && !setup.voice;
-        if (onlyKey && draft) setNotice({text:'已填入密钥，请核对服务地址并保存。'});
+        if (keyOnlySetup(setup) && draft) setNotice({text:'已填入密钥，请核对服务地址并保存。'});
         else begin(setup);
         setSetup(null);
       }, [active, setup, config, busy]);
@@ -83,16 +111,31 @@
         pendingKey.current = null;
       }, [setup, draft]);
     }
-    function VideoModelSettings({ active, setWriting, cancelDelete, setup, setSetup }) {
+    // Focus the actual missing field, including fields outside a short window's
+    // scroll area. The alert is also its description for keyboard/screen readers.
+    function useProfileField(category, notice, active) {
+      const invalid = React.useRef(null);
+      React.useLayoutEffect(() => {
+        if (!active || !notice?.field) return;
+        const control=invalid.current?.querySelector('[aria-invalid=true]');
+        control?.focus({preventScroll:true});
+        control?.scrollIntoView({block:'nearest'});
+      }, [notice,active]);
+      return (label, input, hint) => React.createElement('label', { className:'cvp-field',ref:label===notice?.field?invalid:null },
+        React.createElement('span', null, label),
+        label === notice?.field ? React.cloneElement(input, {
+          'aria-invalid':true,'aria-describedby':'cw-'+category+'-notice'
+        }) : input,
+        hint && React.createElement('small', null, hint));
+    }
+    function VideoModelSettings({ active, setWriting, cancelDelete, setup, setSetup, saved, back }) {
       const E = React.createElement;
       const keyField = React.useRef(null), pending = React.useRef(null);
       const [config, setConfig] = React.useState(null), [draft, setDraft] = React.useState(null);
       const [busy, setBusy] = React.useState('load'), [notice, setNotice] = React.useState(null);
       const [deleting, setDeleting] = React.useState(null), [makeDefault, setMakeDefault] = React.useState(false);
       const ark = 'https://ark.cn-beijing.volces.com/api/v3';
-      const preset = protocol => protocol === 'ark'
-        ? { protocol, baseUrl: ark, resolutions: ['480p', '720p', '1080p'], durations: Array.from({ length: 12 }, (_, i) => i + 4), defaultDuration: 5, defaultResolution: '720p' }
-        : { protocol, baseUrl: '', resolutions: ['720p'], durations: [4, 8, 12], defaultDuration: 4, defaultResolution: '720p' };
+      const preset = protocol => ({ protocol, baseUrl: protocol === 'ark' ? ark : '' });
       const current = draft?.id && config?.models.find(m => m.id === draft.id);
       const keepKey = current?.hasKey && current.protocol === draft.protocol && current.baseUrl.replace(/\/+$/, '') === draft.baseUrl.trim().replace(/\/+$/, '');
       const writing = !!busy && !['test', 'load'].includes(busy);
@@ -129,6 +172,7 @@
           if (!Array.isArray(data.models)) throw new Error();
           setConfig({ models: data.models, defaultModelId: data.defaultModelId || 'local' });
           setDraft(null); setDeleting(null);
+          if (action==='save') saved();
           if (action !== 'load') {
             window.dispatchEvent(new Event('dsh-canvas:video-settings-changed'));
             setNotice({ text: action === 'delete' ? '已移除模型，保留项目中的视频。' :
@@ -152,15 +196,14 @@
       const update = patch => { setNotice(null); setDraft(v => ({ ...v, ...patch })); };
       const submit = action => {
         const apiKey = keyField.current?.value.trim();
-        const { id, version, protocol, resolutions, durations, defaultResolution, defaultDuration } = draft;
+        const { id, version, protocol } = draft;
         const model = draft.model.trim(), name = draft.name.trim() || model, baseUrl = draft.baseUrl.trim().replace(/\/+$/, '');
-        if (!model || !baseUrl || (!apiKey && !keepKey)) {
-          setNotice({ error: true, text: !baseUrl ? '请填写服务地址。' : !model ? '请填写服务商提供的模型 ID。' :
-            current?.hasKey ? '服务地址或协议已更改，请重新输入 API Key。' : '请填写 API Key。' });
-          return;
-        }
-        void request(action, { model: { ...(id ? { id, version } : {}), protocol, model, name, baseUrl, resolutions,
-          durations, defaultDuration, defaultResolution, ...(apiKey ? { apiKey } : {}) },
+        const fail = (field,text) => setNotice({error:true,field,text});
+        if (!baseUrl) return fail('API 地址','请填写服务地址。');
+        if (!model) return fail('模型 ID','请填写服务商提供的模型 ID。');
+        if (name.length>80) return fail('显示名称','请另填一个 80 字以内的显示名称。');
+        if (!apiKey && !keepKey) return fail('API Key',current?.hasKey ? '服务地址或协议已更改，请重新输入 API Key。' : '请填写 API Key。');
+        void request(action, { model: { ...(id ? { id, version } : {}), protocol, model, name, baseUrl, ...(apiKey ? { apiKey } : {}) },
           ...(action === 'save' ? { makeDefault } : {}) });
       };
       const button = (title, fn, cls = '', icon, extra = {}) => E('button', {
@@ -174,8 +217,8 @@
           E('span', { className: 'cvp-glyph' }, benchIcon(local ? 'tools' : 'film', 19)),
           E('div', { className: 'cvp-summary' },
             E('div', { className: 'cvp-name' }, E('strong', { title: profile.name }, profile.name), chosen && E('em', null, '默认')),
-            E('small', null, local ? '使用本机工作流，需启动 ComfyUI' :
-              (profile.protocol === 'ark' ? '火山方舟' : 'Videos 兼容') + ' · ' + profile.defaultResolution + ' · ' + profile.defaultDuration + ' 秒'),
+            E('small', null, local ? 'AI 生成需启动 ComfyUI。仅用图片做运镜可直接本地导出。' :
+              profile.protocol === 'ark' ? '火山方舟' : 'OpenAI Videos 兼容'),
             !local && E('small', { title: profile.model }, profile.model)),
           !remove && E('div', { className: 'cvp-actions' },
             !chosen && button('设为默认', () => request('default', { id: profile.id }), '', null, { 'aria-label': '将' + profile.name + '设为默认' }),
@@ -186,19 +229,7 @@
             E('div', { className: 'cvp-actions' }, button('取消', () => setDeleting(null)),
               button('确认删除', () => request('delete', { id: profile.id }), 'cvp-danger'))));
       };
-      const field = (label, input, hint) => E('label', { className: 'cvp-field' }, E('span', null, label), input, hint && E('small', null, hint));
-      const selector = (label, key, values, format, numeric) => field(label, E('select', {
-        'aria-label': label, value: draft[key], onChange: e => update({ [key]: numeric ? +e.target.value : e.target.value })
-      }, values.map(v => E('option', { key: v, value: v }, format(v)))));
-      const chips = (title, key, choice, all) => E('div', { className: 'cvp-chips', role: 'group', 'aria-label': title },
-        E('small', null, title), all.map(v => {
-          const active = draft[key].includes(v);
-          return button(String(v), () => {
-            const next = all.filter(item => item === v ? !active : draft[key].includes(item));
-            if (!next.length) return;
-            update({ [key]: next, [choice]: next.includes(draft[choice]) ? draft[choice] : next[0] });
-          }, '', null, { key: v, 'aria-pressed': active, disabled: !!busy || (active && draft[key].length === 1) });
-        }));
+      const field = useProfileField('video',notice,active);
       const form = () => E('fieldset', { disabled: !!busy },
         E('div', { className: 'cvp-split' },
           field('接口协议', E('select', { value: draft.protocol, 'aria-label': '接口协议', onChange: e => {
@@ -214,27 +245,21 @@
           value: draft.model, maxLength: 160, spellCheck: false, autoComplete: 'off', onChange: e => update({ model: e.target.value }) })),
         field('API Key', E('input', { ref: keyField, type: 'password', maxLength: 4096, placeholder: keepKey ? '已保存，留空沿用原密钥' : '请输入服务商的密钥',
           spellCheck: false, autoComplete: 'new-password', onChange: () => setNotice(null) })),
-        E('div', { className: 'cvp-split' }, selector('默认分辨率', 'defaultResolution', draft.resolutions, v => v),
-          selector('默认时长', 'defaultDuration', draft.durations, v => v + ' 秒', true)),
-        E('details', null, E('summary', null, '自定义节点可选档位'),
-          E('small', null, '按服务商支持的范围选择，避免提交模型不支持的参数。'),
-          chips('分辨率', 'resolutions', 'defaultResolution', ['480p', '720p', '1080p']),
-          chips('时长（秒）', 'durations', 'defaultDuration', Array.from({ length: 15 }, (_, i) => i + 1))),
         E('label', { className: 'cvp-check' }, E('input', { type: 'checkbox', checked: makeDefault,
           disabled: draft.id === config.defaultModelId, onChange: e => {setMakeDefault(e.target.checked); setNotice(null);} }), '设为默认视频模型'),
         E('small', null, '保存不会生成视频。使用 API 时会向服务商发送首帧和提示词，可能产生费用。'));
       return E('section', { className:'cvp-dialog', hidden:!active, 'aria-label':'视频模型设置' },
         E('div', { className:'cvp-head' },
-          E('div', { className: 'cvp-name' }, draft && button(null, () => {setDraft(null); setNotice(null);}, 'cvp-icon', 'left', { 'aria-label': '返回模型列表' }),
+          E('div', { className: 'cvp-name' }, draft && button(null, () => back(()=>{setDraft(null); setNotice(null);}), 'cvp-icon', 'left', { 'aria-label': '返回模型列表' }),
             E('strong', null, !draft ? '视频模型设置' : draft.id ? '编辑视频模型' : '添加视频模型'))),
         E('div', { className: 'cvp-scroll', key: draft ? 'edit' : 'models' }, !config
           ? busy && E('small', null, '正在读取模型设置…') : draft ? form() :
           E(React.Fragment, null,
-            E('p', null, '新建视频节点时使用默认模型。每个节点都可以单独切换。'),
+            E('p', null, '在这里连接服务。新建视频节点会使用默认模型，生成参数在节点上选择。'),
             row({ id: 'local', name: '本机 ComfyUI' }),
             config.models.map(row),
-            !config.models.length && E('p', { className: 'cvp-tip' }, '接入火山方舟 Seedance 或兼容 OpenAI Videos 的服务，在节点上选择模型、分辨率和时长。'))),
-        notice && E('div', { role: notice.error ? 'alert' : 'status', className: 'cvp-notice' }, notice.text),
+            !config.models.length && E('p', { className: 'cvp-tip' }, '可接入火山方舟 Seedance 或兼容 OpenAI Videos 的服务。'))),
+        notice && E('div', { id:'cw-video-notice',role: notice.error ? 'alert' : 'status', className: 'cvp-notice' }, notice.text),
         E('div', { className: 'cvp-foot' }, !config
           ? !busy && button('重试', () => request('load'), 'cvp-primary', 'refresh')
           : draft ? E(React.Fragment, null,
@@ -261,6 +286,7 @@
 .cvp-dialog .cvp-glyph{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--vp-tint);color:var(--vp-blue)}
 .cvp-dialog .cvp-summary{min-width:110px;flex:1}
 .cvp-dialog .cvp-name strong,.cvp-dialog .cvp-summary small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cvp-dialog .cvp-summary small:not([title]){white-space:normal}
 .cvp-dialog .cvp-name strong{font-weight:600}
 .cvp-dialog .cvp-name em{font:500 11px/1.7 -apple-system,"PingFang SC",sans-serif;flex:none;background:var(--vp-tint);color:var(--vp-blue);padding:0 7px;border-radius:6px}
 .cvp-dialog .cvp-actions{margin-left:auto;gap:3px}
@@ -283,16 +309,17 @@
 .cvp-dialog .cvp-field{display:grid;gap:5px;font-size:13px;min-width:0}
 .cvp-dialog .cvp-field :is(input,select){min-width:0;width:100%;height:36px;appearance:auto;font:inherit;padding:0 10px;border:1px solid var(--vp-edge);border-radius:9px;background:var(--vp-soft);color:var(--vp-ink);user-select:text}
 .cvp-dialog .cvp-field input::placeholder{color:var(--vp-muted);opacity:.82}
-.cvp-dialog .cvp-check,.cvp-dialog summary{cursor:pointer;width:max-content;max-width:100%}
+.cvp-dialog .cvp-check{cursor:pointer;width:max-content;max-width:100%}
 .cvp-dialog .cvp-check input{width:15px;height:15px;margin:0;accent-color:#425edf}
-.cvp-dialog summary{color:var(--vp-blue);list-style-position:inside}
-.cvp-dialog details[open] summary{margin-bottom:6px}
-.cvp-dialog .cvp-chips{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:9px}
-.cvp-dialog .cvp-chips small{width:100%}
-.cvp-dialog .cvp-chips button{min-height:29px;min-width:32px;border-color:var(--vp-edge);font-size:12px}
-.cvp-dialog .cvp-chips button[aria-pressed=true]{border-color:var(--vp-blue);opacity:1}
 .cvp-dialog .cvp-notice{flex:none;color:var(--vp-ok);font-size:13px;line-height:1.5;padding:10px 20px;max-height:18vh;overflow:auto;overflow-wrap:anywhere}
 .cvp-dialog .cvp-notice[role=alert]{color:var(--vp-red)}
+.cvp-dialog .cvp-field [aria-invalid=true]{outline:2px solid var(--vp-red);outline-offset:1px;scroll-margin-block:24px}
+@media(max-height:710px){
+ .cvp-dialog fieldset{gap:9px}
+ .cvp-dialog .cvp-scroll{padding-block:10px}
+ .cvp-dialog .cvp-head,.cvp-dialog .cvp-foot,.cvp-dialog .cvp-notice{padding-block:7px}
+ .cvp-dialog .cvp-field{gap:3px}
+}
 @container cvprefs (max-width:450px){
  .cvp-dialog .cvp-scroll{padding:14px}
  .cvp-dialog .cvp-foot,.cvp-dialog .cvp-head{padding:10px 14px}
@@ -303,7 +330,7 @@
 `;
 
     // Saving a voice profile is a local operation. Only the canvas initiates speech.
-    function VoiceModelSettings({ active, setWriting, cancelDelete, setup, setSetup }) {
+    function VoiceModelSettings({ active, setWriting, cancelDelete, setup, setSetup, saved, back }) {
       const E = React.createElement;
       const keyField = React.useRef(null), pending = React.useRef(null);
       const [config, setConfig] = React.useState(null), [draft, setDraft] = React.useState(null);
@@ -319,7 +346,7 @@
           setNotice({text:data.apiKey && !data.baseUrl ? '已填入密钥，请补充服务地址、模型和音色 ID。' :
             '已预填配音 API，请核对服务地址、模型和音色 ID，' + (data.apiKey ? '' : '填写密钥后') + '保存模型。'});
         }});
-      const fail = text => setNotice({ error: true, text });
+      const fail = (text,field) => setNotice({ error: true, text,field });
       const request = async (action, params = {}) => {
         if (pending.current) return;
         const ctrl = new AbortController();
@@ -336,6 +363,7 @@
           if (!response.ok || !data?.ok) return fail(data?.error || '配音模型设置暂时不可用，请稍后重试。');
           if (!Array.isArray(data.models) || !data.local) throw new Error();
           setConfig(data); setDraft(null); setDeleting('');
+          if (action==='save') saved();
           if (action !== 'load') {
             window.dispatchEvent(new Event('dsh-canvas:voice-settings-changed'));
             setNotice({ text: action === 'delete' ? '已删除配置，已生成的配音会保留。' :
@@ -367,12 +395,12 @@
         const { id, version } = draft, apiKey = keyField.current?.value.trim();
         const baseUrl = normalize(draft.baseUrl), model = draft.model.trim(), name = draft.name.trim() || model;
         const defaultSpeed = Number(draft.defaultSpeed);
-        if (!baseUrl || /\/audio\/speech$/i.test(baseUrl)) return fail('请填写 API 基础地址，省略末尾的 /audio/speech。');
-        if (!model) return fail('请填写服务商提供的模型 ID。');
-        if (name.length > 80) return fail('请另填一个 80 字以内的显示名称。');
-        if (!keepKey && !apiKey) return fail(current?.hasKey ? '服务地址已更改，请重新填写 API Key。' : '请填写 API Key。');
-        if (!voices.length || voices.length > 48 || voices.some(v => v.length > 100)) return fail('请填写 1 至 48 个音色 ID，每个最多 100 字。');
-        if (!Number.isFinite(defaultSpeed) || defaultSpeed < .5 || defaultSpeed > 2) return fail('默认语速范围为 0.5 至 2 倍。');
+        if (!baseUrl || /\/audio\/speech$/i.test(baseUrl)) return fail('请填写 API 基础地址，省略末尾的 /audio/speech。','API 地址');
+        if (!model) return fail('请填写服务商提供的模型 ID。','模型 ID');
+        if (name.length > 80) return fail('请另填一个 80 字以内的显示名称。','显示名称');
+        if (!keepKey && !apiKey) return fail(current?.hasKey ? '服务地址已更改，请重新填写 API Key。' : '请填写 API Key。','API Key');
+        if (!voices.length || voices.length > 48 || voices.some(v => v.length > 100)) return fail('请填写 1 至 48 个音色 ID，每个最多 100 字。','音色 ID');
+        if (!Number.isFinite(defaultSpeed) || defaultSpeed < .5 || defaultSpeed > 2) return fail('默认语速范围为 0.5 至 2 倍。','默认语速（0.5–2 倍）');
         void request('save', { model: { ...(id ? { id, version } : {}), name, baseUrl, model, voices, defaultVoice, defaultSpeed,
           ...(apiKey ? { apiKey } : {}) }, makeDefault });
       };
@@ -396,7 +424,7 @@
             E('div', { className:'cvp-actions' }, button('取消', () => setDeleting('')),
               button('确认删除', () => request('delete', { id, version }), 'cvp-danger'))));
       };
-      const field = (label, input, hint) => E('label', { className:'cvp-field' }, E('span', null, label), input, hint && E('small', null, hint));
+      const field = useProfileField('voice',notice,active);
       const form = () => E('fieldset', { disabled: !!busy },
         E('div', { className:'cvp-split' },
           field('显示名称', E('input', { value:draft.name, maxLength:80, placeholder:'留空使用模型 ID', onChange:e => update({ name:e.target.value }) })),
@@ -422,13 +450,13 @@
         E('small', null, '保存只更新配置。使用 API 试听或配音会向服务商发送文案，可能产生费用。'));
       return E('section', { className:'cvp-dialog', hidden:!active, 'aria-label':'配音模型设置' },
         E('div', { className:'cvp-head' },
-          E('div', { className:'cvp-name' }, draft && button(null, () => {setDraft(null);setNotice(null);}, 'cvp-icon', 'left', { 'aria-label':'返回配音模型列表' }),
+          E('div', { className:'cvp-name' }, draft && button(null, () => back(()=>{setDraft(null);setNotice(null);}), 'cvp-icon', 'left', { 'aria-label':'返回配音模型列表' }),
             E('strong', null, draft ? draft.id ? '编辑配音模型' : '添加配音模型' : '配音模型设置'))),
         E('div', { className:'cvp-scroll', key:draft ? 'edit' : 'models' },
           !config ? busy && E('small', null, '正在读取配音设置…') : draft ? form() : E(React.Fragment, null,
             E('p', null, '使用系统语音或接入语音合成 API。可在视频画布中选择音色、调整语速并试听。'),
             row(config.local), config.models.map(row))),
-        notice && E('div', { className:'cvp-notice', role:notice.error ? 'alert' : 'status' }, notice.text),
+        notice && E('div', { id:'cw-voice-notice',className:'cvp-notice', role:notice.error ? 'alert' : 'status' }, notice.text),
         E('div', { className:'cvp-foot' }, !config ? !busy && button('重试', () => request('load'), 'cvp-primary', 'refresh')
           : draft ? button(busy === 'save' ? '保存中…' : '保存模型', submit, 'cvp-primary')
           : button('添加配音模型', () => edit(), 'cvp-primary', 'plus')));

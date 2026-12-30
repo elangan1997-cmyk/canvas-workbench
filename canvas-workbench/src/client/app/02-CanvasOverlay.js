@@ -27,6 +27,7 @@
     };
 
     const workbenchPaths = {
+      guide: 'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1zM12 6v14M6 9h3m6 0h3M6 12h3m6 0h3',
       redo: 'M20 10l-5-5M20 10l-5 5M19 10H9a5 5 0 0 0 0 10h5',
       disconnect: 'M3 4h6v6H3zM15 14h6v6h-6zM9 7h3M13 14v2a1 1 0 0 0 1 1h1M21 3L3 21',
       layout: 'M2 4h7v6H2zM2 14h7v6H2zM15 9h7v6h-7zM9 7h3v10H9M12 12h3',
@@ -226,6 +227,9 @@
       const liveBatch = React.useRef(null);
       const selectionSeq = React.useRef(0);
       const [batchSelection, setBatchSelection] = React.useState([]);
+      const [exportCount, setExportCount] = React.useState(0);
+      const [guideOpen, setGuideOpen] = React.useState(false);
+      const stagedDesign = React.useRef(null);
       const [batchStatus, setBatchStatus] = React.useState(null);
       const [batchHidden, setBatchHidden] = React.useState('');
       const [initialOperation, setInitialOperation] = React.useState('');
@@ -279,6 +283,8 @@
       const [sceneBusy, setSceneBusy] = React.useState(false);
       const [status, setStatus] = React.useState('loading');
       const [feedback, setFeedback] = React.useState('');
+      const [removal,setRemoval] = React.useState(null);
+      const [importProgress,setImportProgress] = React.useState(null);
       const [removeProgress, setRemoveProgress] = React.useState(null);
       const [projectInfo, setProjectInfo] = React.useState({ cwd: activeChatCwd, sessionId: activeChatSessionId, project: chosenProject(activeChatCwd, activeChatSessionId) });
       activeCanvasProjectPath = String(projectInfo.project || '');
@@ -563,10 +569,18 @@
       const newLoadToken = () => 'lt' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
       const postSceneLoad = (snapshot) => {
         switchingProject.current = true;
+        setImportProgress(null);
+        setRemoval(null);
+        setExportCount(0);
         if (!frameReady.current) return; // ready 会读取当前绑定，不能在 Excalidraw 初始化前还原。
         setSceneBusy(true);
         setStatus('ready');
         canvasLoadToken.current = newLoadToken();
+        if (stagedDesign.current) {
+          if (sameDesignTarget(stagedDesign.current.target,projectRef.current) && !stagedDesign.current.token)
+            stagedDesign.current.token = canvasLoadToken.current;
+          else stagedDesign.current = null;
+        }
         photoshopWatch.current = null;
         setTextRebuild(null);
         if (removeProgressTimer.current) {
@@ -1338,7 +1352,7 @@
         const columns = total > 1 ? Math.min(5, Math.ceil(Math.sqrt(total * 1.35))) : 1;
         queue.forEach((item, index) => post({ type: 'add-image', explicit: true, uniqueSource: item.uniqueSource === true, url: item.url, path: item.path || '', name: item.name || basename(item.path || ''), mtime: item.mtime || 0, size: item.size || 0, kind: item.kind || 'image', managed: item.managed, batchIndex: total > 1 ? index : undefined, batchTotal: total, batchColumns: columns, atX: item.atX, atY: item.atY, customData: item.customData && typeof item.customData === 'object' ? item.customData : undefined }));
       };
-      const loadProject = (next, requireExisting) => {
+      const loadProject = (next, requireExisting, initialFiles) => {
         next = { ...next, sessionId: next.sessionId || projectRef.current.sessionId || activeChatSessionId };
         const token = ++projectSwitchToken.current;
         clearTimeout(saveTimer.current);
@@ -1368,6 +1382,7 @@
             projectRef.current = next;
             rememberProject(next.cwd, next.project, next.sessionId);
             setProjectInfo(next);
+            stagedDesign.current = initialFiles?.length ? { target:next, files:initialFiles } : null;
             const targetSnapshot = snap || { elements: [], appState: { viewBackgroundColor: canvasDefaultBackground() }, files: {} };
             latestSnapshot.current = targetSnapshot;
             postSceneLoad(targetSnapshot);
@@ -1458,20 +1473,45 @@
         if (!projectRef.current.cwd) { setFeedback('⚠ 请先在聊天中选择工作区'); return; }
         setProjectDialog({ mode: 'new', value: '' });
       };
+      const pickDesign = () => {
+        pickerToken.current = { target:projectRef.current, token:canvasLoadToken.current };
+        imagePicker.current?.click();
+      };
+      const importDesign = (files, ticket) => {
+        if (!files.length) return;
+        const current = projectRef.current;
+        if (!sameDesignTarget(ticket?.target,current) || (current.project && ticket.token!==canvasLoadToken.current)) {
+          setFeedback('⚠ 项目已切换，请在目标项目重新选择文件');
+          return;
+        }
+        if (!current.cwd) return setFeedback('⚠ 请先在聊天中选择工作区');
+        const { accepted, ignored } = designFileSelection(files);
+        if (!accepted.length) return setFeedback('⚠ 请选择非空的图片、PSD、AI、PDF 或 SVG 文件');
+        if (!current.project) {
+          setVideoMode(false);
+          setProjectDialog({ mode:'new', files:accepted, ignored:ignored.length, value:suggestedDesignName(accepted[0], projectList.items) });
+          return;
+        }
+        if (switchingProject.current || !frameReady.current)
+          return setFeedback('⚠ 画布正在恢复，请在加载完成后重试');
+        setFeedback('正在导入 ' + accepted.length + ' 个文件…' + (ignored.length ? ' 已跳过 ' + ignored.length + ' 个不支持或为空的文件' : ''));
+        post({type:'import-images',token:ticket.token,files:accepted,ignored:ignored.length});
+      };
       const createProject = async () => {
         const title = projectDialog.value.trim();
-        if (!title || projectDialog.busy) return;
+        if (designNameProblem(title) || projectDialog.busy) return;
         const current = projectRef.current;
+        const ticket = projectSwitchToken.current;
         setProjectDialog({ ...projectDialog, busy: true, error: '' });
         try {
           const response = await fetch('/dsh-canvas/create-project', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: current.cwd, name: title })
           });
           const result = await response.json();
-          if (current !== projectRef.current) return;
+          if (current !== projectRef.current || ticket !== projectSwitchToken.current) return;
           if (!response.ok || !result.ok) throw new Error(result.error || '新建项目失败');
           setProjectDialog(null);
-          await loadProject({ ...current, project: result.project }, true);
+          await loadProject({ ...current, project: result.project }, true, projectDialog.files);
         } catch (err) {
           setProjectDialog(prev => prev?.mode === 'new' ? { ...prev, busy: false, error: String(err.message || err) } : prev);
         }
@@ -1548,7 +1588,7 @@
         const {baseUrl, model, apiKey} = modelSetup;
         setImageSettings(prev => {
           if (!prev) return prev;
-          const keep = apiKey && !baseUrl && (prev.requireKey || prev.engine === 'api' && prev.health?.api?.configured);
+          const keep = keyOnlySetup(modelSetup) && prev.engine === 'api';
           const address = baseUrl || (keep && prev.apiBaseUrl) || '';
           return {
             ...prev, engine:'api', apiBaseUrl:address, apiModel:model || (keep && prev.apiModel) || '',
@@ -1559,8 +1599,9 @@
         });
         setModelSetup(null);
       }, [modelDialog, modelSetup, imageSettings?.loading]);
-      const imageSetupIncomplete = imageSettings?.engine === 'api' && imageSettings.requireKey &&
-        (!imageSettings.apiKey?.trim() || !imageSettings.apiModel?.trim() || !imageSettings.apiBaseUrl?.trim());
+      const imageSetupIncomplete = imageSettings?.engine === 'api' &&
+        (!imageSettings.apiModel?.trim() || !imageSettings.apiBaseUrl?.trim() ||
+          ((imageSettings.requireKey || !imageSettings.health?.api?.configured) && !imageSettings.apiKey?.trim()));
       const askModelAgent = category => {
         if (!dshConfigurationHelper?.(modelSetupPrompt(category), true)) return false;
         closeModelSettings();
@@ -1582,7 +1623,7 @@
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
             if (!result.ok || !result.data || !result.data.ok) throw new Error(result.data && result.data.error || '保存图像引擎设置失败');
-            setImageSettings({ ...result.data, apiKey:'', loading:false, error:'', notice:'图像引擎设置已保存。', test:null });
+            setImageSettings({ ...result.data, apiKey:'', loading:false, error:'', notice:'图像引擎设置已保存。', test:null, savedAt:Date.now() });
           })
           .catch((err) => setImageSettings((prev) => prev ? { ...prev, error: String((err && err.message) || err) } : prev))
           .finally(() => setImageSettingsBusy(false));
@@ -1663,7 +1704,7 @@
             const message = test.endpointSupported === false
               ? '✓ 地址可达且凭据未被拒绝；该网关未提供 models 检测端点，首次编辑时会继续校验模型。'
               : '✓ API 连接正常，密钥分组已提供 ' + test.model + '（HTTP ' + test.status + '，' + test.latencyMs + 'ms）';
-            setImageSettings((prev) => prev ? { ...prev, health: result.data.health || prev.health, apiKey: '', requireKey:false, notice: message, error: '', test } : prev);
+            setImageSettings((prev) => prev ? { ...prev, health: result.data.health || prev.health, apiKey: '', requireKey:false, notice: message, error: '', test, savedAt:Date.now() } : prev);
           })
           .catch((err) => setImageSettings((prev) => prev ? { ...prev, error: String((err && err.message) || err), notice: '', test: null } : prev))
           .finally(() => setImageSettingsBusy(false));
@@ -1693,9 +1734,9 @@
           .catch((err) => setFeedback('⚠ 导入项目失败：' + String((err && err.message) || err)));
       };
       const renameProject = (item, name) => {
-        const clean = String(name || '').replace(/[\\/:*?"<>|]/g, '-').trim();
-        if (!item || !item.path || !clean) return;
-        setFeedback('正在重命名项目…');
+        const clean = name.trim();
+        if (!item?.path || projectDialog.busy || designNameProblem(clean) || clean === item.name) return;
+        setProjectDialog({...projectDialog,busy:true,error:''});
         const beforeRename = projectRef.current.project === item.path ? flushSave() : Promise.resolve();
         beforeRename.then(() => fetch('/dsh-canvas/rename-project', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: projectInfo.cwd, project: item.path, name: clean }) }))
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
@@ -1715,15 +1756,14 @@
             setFeedback('✓ 项目已重命名为“' + result.data.name + '”');
             openProjectList();
           })
-          .catch((err) => { setFeedback('⚠ 项目重命名失败：' + String((err && err.message) || err)); openProjectList(); });
+          .catch(err=>setProjectDialog(prev=>prev?.mode==='rename' && prev.item.path===item.path
+            ? {...prev,busy:false,error:String(err?.message || err)} : prev));
       };
       const deleteProject = (item) => {
-        if (!item || !item.path) return;
+        if (!item?.path || projectDialog?.mode!=='archive' || projectDialog.busy || projectDialog.item.path!==item.path) return;
         const isCurrent = projectRef.current.project === item.path;
-        const message = '删除项目“' + item.name + '”？\n\n项目文件夹不会永久删除，而会移动到同级的“已删除画布项目”文件夹。' + (isCurrent ? '\n当前画布会关闭并取消项目绑定。' : '');
-        if (!window.confirm(message)) return;
+        setProjectDialog({...projectDialog,busy:true,error:''});
         const preserve = isCurrent && latestSnapshot.current ? flushSave() : Promise.resolve();
-        setFeedback('正在移动项目到回收目录…');
         Promise.resolve(preserve).then(() => fetch('/dsh-canvas/delete-project', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cwd: projectInfo.cwd, project: item.path }) }))
           .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
           .then((result) => {
@@ -1739,7 +1779,8 @@
             setFeedback('✓ 项目已移入“已删除画布项目”，需要时可从文件管理器恢复');
             openProjectList();
           })
-          .catch((err) => { setFeedback('⚠ 删除项目失败：' + String((err && err.message) || err)); openProjectList(); });
+          .catch(err=>setProjectDialog(prev=>prev?.mode==='archive' && prev.item.path===item.path
+            ? {...prev,busy:false,error:String(err?.message || err)} : prev));
       };
       const currentProjectPath = () => {
         const current = projectRef.current;
@@ -1948,6 +1989,29 @@
         if (!frame || event.source !== frame.contentWindow) return;
         const d = event.data || {};
         const requestScene = canvasLoadToken.current;
+        if (d.type === 'import-progress' || d.type === 'import-finished') {
+          if (d.token !== requestScene || switchingProject.current) return;
+          if (d.type==='import-progress') {
+            setFeedback('');
+            setImportProgress(prev=>({jobId:d.jobId,index:d.index,through:d.through||d.index,
+              total:d.total,name:d.name,stopping:prev?.jobId===d.jobId && prev.stopping}));
+          } else {
+            setImportProgress(null);
+            const failed = d.failed ? '，' + d.failed + ' 个失败\n' + d.examples.join('\n') : '';
+            const skipped = d.ignored ? '，跳过 ' + d.ignored + ' 个重复、空白或不支持的文件' : '';
+            setFeedback((failed || skipped ? '⚠ ' : '✓ ') + (d.stopped ? '已停止，' : '') +
+              '已加入 ' + d.count + ' 个文件' + skipped + failed + (d.count===1 && !failed ? '，点选图片即可编辑' : ''));
+          }
+          return;
+        }
+        if (d.type === 'hint') {
+          if (d.token === requestScene && typeof d.message==='string') setFeedback(d.message);
+          return;
+        }
+        if (d.type === 'selection-menu-open' && d.token===requestScene) {
+          setFeedback(value=>value.startsWith('⚠') ? value : '');
+          return;
+        }
         if (d.type === 'image-editor-visible') { setEditorVisible(!!d.visible); return; }
         if (d.type === 'automation-output-result') { liveBatch.current?.result(d); return; }
         if (d.type === 'open-adobe-original') {
@@ -1974,10 +2038,15 @@
         }
         if (d.type === 'image-selection') {
           if (d.token === requestScene && Array.isArray(d.ids)) {
+            setExportCount(d.objectCount ?? d.ids.length);
             imageStrip.current?.select(d.ids);
             syncSelection(d.ids);
             post({ type: 'automation-context-request', token: requestScene });
           }
+          return;
+        }
+        if (d.type === 'choose-design-file') {
+          if (d.token === requestScene && !switchingProject.current && projectRef.current.project && getMode()) pickDesign();
           return;
         }
         // 画布尚未就绪时创建占位被延后:移出待办,下一轮轮询(2s 后)自动重建,
@@ -2066,13 +2135,20 @@
           imageStrip.current?.update(latestSnapshot.current);
           videoBridge.current?.(latestSnapshot.current);
           const restored = latestSnapshot.current;
+          setExportCount((restored?.elements || []).filter(e => !e.isDeleted && e.id !== 'dsh_theme_backdrop' && restored.appState?.selectedElementIds?.[e.id]).length);
           syncSelection((restored?.elements || []).filter(e => e.type === 'image' && !e.isDeleted && restored.appState?.selectedElementIds?.[e.id]).map(e => e.id));
           post({ type: 'automation-context-request', token: requestScene });
           if (projectRef.current.project) setFeedback('');
           flushPending();
+          const staged = stagedDesign.current;
+          stagedDesign.current = null;
+          if (staged?.token === d.token && sameDesignTarget(staged.target,projectRef.current)) {
+            setFeedback('正在导入 ' + staged.files.length + ' 个文件…');
+            post({type:'import-images',token:d.token,files:staged.files});
+          }
         } else if (d.type === 'diagnostic') {
           if (d.token !== canvasLoadToken.current) return;
-          if (d.elements !== d.expected) { setSceneBusy(false); setStatus('error'); }
+          if (d.elements !== d.expected) { stagedDesign.current = null; setSceneBusy(false); setStatus('error'); }
           setFeedback('⚠ ' + (d.error || '画布仅恢复 ' + d.elements + '/' + d.expected + ' 个元素，请重新打开项目'));
         } else if (d.type === 'added') {
           setFeedback('✓ 已加入画布' + (d.name ? '：' + d.name : ''));
@@ -2125,14 +2201,18 @@
             try { deletedSnapshot = JSON.parse(deletedSnapshot); } catch (err) { deletedSnapshot = null; }
           }
           if (deletedSnapshot && Array.isArray(deletedSnapshot.elements)) {
-            latestSnapshot.current = markCanvasChanged(deletedSnapshot, latestSnapshot.current || {});
+            const previous = latestSnapshot.current || {};
+            latestSnapshot.current = markCanvasChanged(mergeCanvasFiles(deletedSnapshot,previous),previous);
             imageStrip.current?.update(latestSnapshot.current);
             videoBridge.current?.(latestSnapshot.current);
             syncSelection([]);
+            setExportCount(0);
             post({ type: 'automation-context-request', token: requestScene });
           }
           void flushSave().catch(error => setFeedback('⚠ 未保存：' + error.message));
-          setFeedback('✓ 已删除 ' + Number(d.count || 0) + ' 张图片，可用撤销恢复');
+          const message = '✓ 已移除 ' + Number(d.count || 0) + ' 张图片';
+          setRemoval({id:d.removalId,token:d.token,message});
+          setFeedback(message);
         } else if (d.type === 'request-photoshop-edit') {
           const current = projectRef.current;
           setFeedback('正在 Photoshop 中打开链接图片…');
@@ -2315,7 +2395,8 @@
           }
           const current = projectRef.current;
           if (!current.project) {
-            setFeedback('请先新建或切换画布项目，再导入 SVG/PDF/AI');
+            if (d.requestId) post({type:'design-preview',requestId:d.requestId,token:requestScene,error:'请先打开画布项目'});
+            else setFeedback('请先打开项目，再导入设计稿');
             return;
           }
           // Reserve these writes before the directory watcher can see any of
@@ -2324,7 +2405,7 @@
           materializingImages.current.add(pending);
           importQueue.current = importQueue.current.then(async () => {
             if (requestScene !== canvasLoadToken.current) return;
-            setFeedback('正在导入 ' + String(d.name || '文件') + ' 并生成预览…');
+            if (!d.requestId) setFeedback('正在导入 ' + String(d.name || '文件') + ' 并生成预览…');
             const binary = d.kind === 'psd' && d.file instanceof Blob;
             if (binary && (!d.file.size || d.file.size > 128 * 1024 * 1024)) throw new Error('源文件为空或超过 128MB');
             const headers = binary ? {
@@ -2342,11 +2423,17 @@
             autoAddBaseline.current?.add(image.path);
             queuedDiskPaths.current.add(image.path);
             knownDiskPaths.current?.add(image.path);
+            if (d.requestId) {
+              post({type:'design-preview',requestId:d.requestId,token:requestScene,image});
+              return;
+            }
             pendingRef.current.push({ ...image, explicit: true, uniqueSource: true });
             flushPending();
             setFeedback('✓ 已导入 ' + image.name + '，画布会随文件修改自动刷新');
           }).catch(err => {
-            if (requestScene === canvasLoadToken.current) setFeedback('⚠ 导入文件失败：' + String(err.message || err));
+            if (requestScene !== canvasLoadToken.current) return;
+            if (d.requestId) post({type:'design-preview',requestId:d.requestId,token:requestScene,error:String(err.message||err)});
+            else setFeedback('⚠ 导入文件失败：' + String(err.message || err));
           }).finally(() => materializingImages.current.delete(pending));
         } else if (d.type === 'request-image-edit') {
           const current = projectRef.current;
@@ -2456,6 +2543,8 @@
             if (filled) incomingSnapshot.files = incFiles;
           }
           const snap = markCanvasChanged(mergeCanvasFiles(incomingSnapshot, previous), previous);
+          setRemoval(null);
+          setFeedback(v=>v.startsWith('✓ 已移除 ')?'':v);
           const previousLive = (previous.elements || []).filter((item) => item && item.type === 'image' && !item.isDeleted);
           const liveImages = (snap.elements || []).filter((item) => item && item.type === 'image' && !item.isDeleted);
           const liveIds = new Set(liveImages.map((item) => item.id));
@@ -2556,10 +2645,19 @@
           const current = projectRef.current;
           if (current.cwd === cwd && current.sessionId === sessionId) return;
           const ticket = ++projectSwitchToken.current;
+          stagedDesign.current = null;
+          setGuideOpen(false);
           setProjectDialog(null);
           setProjectSearch('');
           const project = chosenProject(cwd, sessionId, !current.cwd && !current.sessionId);
           if (project) {
+            // On startup a moved or missing project must not leave the
+            // picker without a workspace. Only bind the actual canvas after
+            // loading it, and never replace a live board with a blank one.
+            if (!current.project) {
+              projectRef.current = { cwd, sessionId, project: '' };
+              setProjectInfo(projectRef.current);
+            }
             loadProject({ cwd, sessionId, project }, true);
             return;
           }
@@ -2959,10 +3057,17 @@
         return () => window.removeEventListener('resize', resize);
       }, [expanded]);
       const panelWidth = expanded ? fullWidth : width;
-      const style = { width: expanded ? '100%' : width + 'px', '--cw-height': panelWidth <= 736 ? '90px' : '56px' };
+      const compactTools = panelWidth - (expanded && IS_MAC_DESKTOP ? 94 : 0) < 740;
+      const twoRows = compactTools && !!projectInfo.project;
+      // In full view let CSS resolve both dimensions on the same layout pass.
+      // The resize state below only affects controls and thumbnail capacity.
+      const style = expanded ? { width: '100%' }
+        : { width: width + 'px', '--cw-height': twoRows ? '90px' : '56px' };
       const phaseLabel = status === 'error' ? '加载失败' : sceneBusy || status === 'loading' ? '加载中' :
         ({ dirty: '待保存', saving: '保存中', saved: '已保存', error: '未保存' }[savePhase] || '已就绪');
       const visibleProjects = projectList.items.filter(item => String(item.name).toLowerCase().includes(projectSearch.trim().toLowerCase()));
+      const nameProblem = ['new','rename'].includes(projectDialog?.mode) ? designNameProblem(projectDialog.value) : '';
+      const backToProjects = () => setProjectDialog({mode:'list'});
       const E = React.createElement;
       const tool = (kind, title, label, onClick, extra) => E('button', {
         type: 'button', title, 'aria-label': title, onClick, className: 'cw-action cw-' + kind, ...extra
@@ -3050,9 +3155,9 @@
         }, E('b', { 'aria-hidden': true }, badge), E('span', null, busy ? '获取中' : '取' + target));
       };
       React.useEffect(() => {
-        if (!on) { setExpanded(false); dismissTools(); return; }
+        if (!on) { setExpanded(false); setGuideOpen(false); dismissTools(); return; }
         const onKey = e => {
-          if (modelDialog) return;
+          if (modelDialog || guideOpen || projectDialog) return;
           if (e.key === 'Escape' && document.querySelector('.dsh-canvas-overlay :is(.vg-voice,.vg-modal)')) return;
           if (e.key === 'Escape') clearTimeout(previewTimer.current);
           if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
@@ -3062,7 +3167,6 @@
           else if (comparing) setComparing(null);
           else if (materialTagMenu) setMaterialTagMenu(null);
           else if (materialPreview) setMaterialPreview(null);
-          else if (projectDialog && !projectDialog.busy) setProjectDialog(null);
           else if (materials) closeMaterials();
           else if (automationOpen) setAutomationOpen(false);
           else if (textRebuild && !textRebuild.busy) {
@@ -3085,12 +3189,12 @@
           document.removeEventListener('pointerdown', outside, true);
           window.removeEventListener('blur', frameClick);
         };
-      }, [on, moreMenuOpen, canvasArrangeOpen, !!materials, materialTagMenu, materialPreview, comparing, projectDialog, imageSettings, modelDialog, imageSettingsBusy, automationOpen, expanded, textRebuild, layeredImage, chatVisible, chatMode]);
+      }, [on, moreMenuOpen, canvasArrangeOpen, !!materials, materialTagMenu, materialPreview, comparing, projectDialog, guideOpen, imageSettings, modelDialog, imageSettingsBusy, automationOpen, expanded, textRebuild, layeredImage, chatVisible, chatMode]);
       React.useEffect(() => {
         if (!feedback || removeProgress || status === 'error') return;
-        const timer = setTimeout(() => setFeedback(''), feedback.startsWith('⚠') ? 8500 : 3100);
+        const timer = setTimeout(() => setFeedback(''), feedback.startsWith('⚠') || removal?.message===feedback ? 8500 : 3100);
         return () => clearTimeout(timer);
-      }, [feedback, removeProgress, status]);
+      }, [feedback, removeProgress, status, removal]);
       const railWidth = panelWidth <= 700 ? 49 : 64;
       const imageReady = !!projectInfo.project && status === 'ready' && !sceneBusy;
       const imageIds = batchSelection;
@@ -3223,20 +3327,14 @@
       });
       const imageTool=(icon,label,title,run,props={})=>E('button',{type:'button',title,'aria-label':title,
         onClick:run,...props},benchIcon(icon,19),E('span',null,label));
+      const fitImages = () => post({type:'fit-artboard',token:canvasLoadToken.current});
+      const exportImages = () => post({type:'export-selected',token:canvasLoadToken.current});
       const imageRail = !videoMode && imageReady && !editorVisible && E('nav',{className:'vg-rail cw-image-rail','aria-label':'图文工具'},
-        E('input',{ref:imagePicker,hidden:true,type:'file',multiple:true,accept:'.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.svg,.pdf,.psd,.ai',
-          onChange:e=>{
-            const files=Array.from(e.target.files || []);e.target.value='';
-            if (files.length && pickerToken.current===canvasLoadToken.current)
-              post({type:'import-images',token:pickerToken.current,files});
-          }}),
-        imageTool('plus','添加','从本机添加图片或设计文件',()=>{
-          pickerToken.current=canvasLoadToken.current;imagePicker.current?.click();
-        },{className:'vg-create'}),
+        imageTool('plus','导入','从本机添加图片或设计文件',pickDesign,{className:'vg-create'}),
         imageTool('assets','素材','打开项目素材库',()=>{if(materials)closeMaterials();else {hideLayers();setAutomationOpen(false);openMaterials();}},
           {'aria-expanded':!!materials}),
         imageTool('compare','对比','并排对比画布图片',compareImages),
-        imageTool('fit','全览','查看全部图文内容',()=>post({type:'fit-artboard',token:canvasLoadToken.current})),
+        imageTool('fit','全览','查看全部图文内容',fitImages),
         imageTool('transfer',sendingImages?'传送中':'送视频','传送选中图片到视频画布',sendImages,
           {disabled:sendingImages,className:imageIds.length?'is-linked':''}),
         selectedFrame && imageTool('film','回原片','定位视频帧的原视频版本',()=>switchWorkspace(true,{frame:selectedFrame})),
@@ -3279,6 +3377,12 @@
 
       return React.createElement('div', { className: 'dsh-canvas-overlay' + titlebarSafe + hidden + (expanded ? ' cw-full' : ''), style,
         'data-video-theme': on ? (videoDim ? 'dark' : 'light') : undefined },
+        E('input',{ref:imagePicker,hidden:true,type:'file',multiple:true,accept:designFileAccept,
+          onChange:e=>{
+            const files=Array.from(e.target.files || []); e.target.value='';
+            const ticket=pickerToken.current; pickerToken.current=null;
+            importDesign(files,ticket);
+          }}),
         React.createElement('div', {
           className: 'dsh-canvas-resizer',
           onPointerDown: startResize, hidden: expanded, role: 'separator', tabIndex: 0,
@@ -3292,18 +3396,19 @@
           onDoubleClick: () => setWidth(clampPanelWidth(window.innerWidth / 2)),
           title: '拖动或用左右键调整宽度，双击恢复默认'
         }),
-        E('div', { className: 'dsh-canvas-toolbar', ref: toolbarRef, role: 'group', 'aria-label': '画布工具',
+        E('div', { className: 'dsh-canvas-toolbar cw-tools' + (twoRows ? ' is-split' : '') + (!projectInfo.project ? ' is-start' : ''), ref: toolbarRef, role: 'group', 'aria-label': '画布工具',
           onClick: event => {
             if (!event.target.closest('.cw-more,.dsh-canvas-more-menu')) setMoreMenuOpen(false);
             if (!event.target.closest('.cw-arrange,.dsh-arrange-pop')) setCanvasArrangeOpen(false);
           }
         },
+          E('div',{className:'cw-primary-controls'},
           E('button', { className: 'cw-project dsh-canvas-project', title: '打开项目管理', 'aria-expanded': !!projectDialog, onClick: () => {
             if (projectDialog) { if (!projectDialog.busy) setProjectDialog(null); return; }
             hideLayers(); closeMaterials(); setAutomationOpen(false); openProjectList();
           } },
             E('span', { className: 'cw-logo' }, benchIcon('stack', 18)),
-            E('span', { className: 'dsh-canvas-project-label dsh-canvas-title', title: projectInfo.project }, projectInfo.project ? basename(projectInfo.project) : '设计画布'),
+            E('span', { className: 'dsh-canvas-project-label dsh-canvas-title', title: projectInfo.project }, projectInfo.project ? basename(projectInfo.project) : '项目'),
             benchIcon('down', 13)
           ),
           projectInfo.project ? E('button', { className: 'cw-sync is-' + (status === 'error' ? 'error' : savePhase), title: phaseLabel + ' · 点击保存', 'aria-label': phaseLabel + '，保存当前画布', disabled: sceneBusy || status !== 'ready', onClick: () => saveExplicitly(false) },
@@ -3314,15 +3419,18 @@
               onClick: () => switchWorkspace(isVideo)
             }, benchIcon(isVideo ? 'film' : 'assets', 15), isVideo ? '视频' : '图文'))),
           E('div', { className: 'cw-spacer' }),
-          E('div', { className: 'cw-adobe', role: 'group', 'aria-label': '从 Adobe 导入' },
+          !projectInfo.project && tool('settings','模型设置','模型',videoMode ? openVideoSettings : openImageSettings),
+          tool('guide', '画布使用指南', '指南', () => { dismissTools(); setGuideOpen(true); },
+            {'aria-haspopup':'dialog',disabled:editorVisible})),
+          projectInfo.project && E('div', { className: 'cw-adobe', role: 'group', 'aria-label': '从 Adobe 导入' },
             pullButton('photoshop', 'Ps', '图层', '将 Photoshop 当前选中的图层放到画布'),
             pullButton('illustrator', 'Ai', '对象', '将 Illustrator 选中对象以 150 dpi 透明 PNG 放到画布')
           ),
-          tool('assets', '素材库', '素材库', () => {
+          projectInfo.project && videoMode && tool('assets', '素材库', '素材库', () => {
             if (materials) return closeMaterials();
             hideLayers(); setAutomationOpen(false); setProjectDialog(null); openMaterials();
           }, { 'aria-pressed': !!materials }),
-          tool('tasks', '后台任务', automationActive ? '任务 ' + automationActive : '任务', () => {
+          (!!projectInfo.project || !!automationActive) && tool('tasks', '后台任务', automationActive ? '任务 ' + automationActive : '任务', () => {
             hideLayers(); closeMaterials(); setProjectDialog(null); setAutomationOpen(v => !v);
           }, { 'aria-pressed': automationOpen, 'data-busy': !!automationActive }),
           projectInfo.project && !videoMode ? E(React.Fragment, null,
@@ -3347,7 +3455,9 @@
               React.createElement('button', { className: 'dsh-arrange-run', onClick: () => { setCanvasArrangeOpen(false); post({ type: 'arrange-images', order: canvasArrangeOrder, tag: canvasArrangeTag }); } }, '整理'),
               React.createElement('button', { onClick: () => setCanvasArrangeOpen(false) }, '取消')
             ) : null,
-            tool('export', '导出选中 PNG', '导出', () => post({ type: 'export-selected' }), { disabled: sceneBusy, title: '将每个选中对象分别导出为 PNG' })
+            tool('export', '导出选中 PNG', exportCount>1 && !compactTools ? '导出 '+exportCount+' 项' : '导出',
+              exportImages, { disabled: !imageReady || !exportCount,
+                title: exportCount ? '将选中的 '+exportCount+' 个对象分别下载为 PNG' : '先选中图片、文字或图形，再导出 PNG' })
           ) : null,
           tool('more', '更多画布操作', null, () => setMoreMenuOpen(v => !v), { 'aria-expanded': moreMenuOpen }),
           E('i', { className: 'cw-divider' }),
@@ -3427,7 +3537,18 @@
             React.createElement('button', { className: 'dsh-canvas-more-danger', title: '先备份画布，再把项目图片移入画布回收站', onClick: () => { setMoreMenuOpen(false); backupAndClear(); }, disabled: !projectInfo.project }, benchIcon('close', 16), '清空当前画布')
           ) : null
         ),
-        feedback || removeProgress ? E('div', { className: 'cw-notice' + (feedback.startsWith('⚠') ? ' is-error' : ''), role: feedback.startsWith('⚠') ? 'alert' : 'status' },
+        importProgress && !removeProgress && !feedback.startsWith('⚠') ? E('div',{className:'cw-notice cw-import-progress',role:'status'},
+          E('div',null,
+            E('span',null,importProgress.stopping ? '正在完成已开始的文件…' : '正在导入 '+importProgress.index+
+              (importProgress.through>importProgress.index?'–'+importProgress.through:'')+' / '+importProgress.total),
+            E('small',{title:importProgress.name},importProgress.name),
+            E('progress',{value:importProgress.index-1,max:importProgress.total,'aria-label':'已处理文件数'})),
+          importProgress.through<importProgress.total && E('button',{
+            disabled:importProgress.stopping, title:'完成已开始的文件，停止导入后续文件', onClick:()=>{
+              setImportProgress(v=>v?.jobId===importProgress.jobId?{...v,stopping:true}:v);
+              post({type:'stop-import',token:canvasLoadToken.current,jobId:importProgress.jobId});
+            }},'停止')
+        ) : feedback || removeProgress ? E('div', { className: 'cw-notice' + (feedback.startsWith('⚠') ? ' is-error' : ''), role: feedback.startsWith('⚠') ? 'alert' : 'status' },
           removeProgress ? React.createElement('span', { className: 'dsh-canvas-operation-progress', title: String(removeProgress.message || '') },
             React.createElement('span', { className: 'dsh-canvas-operation-progress-track' },
               React.createElement('span', {
@@ -3438,13 +3559,20 @@
             React.createElement('span', { className: 'dsh-canvas-operation-progress-label' }, progressPercent === null ? '处理中…' : Math.round(progressPercent) + '%')
           ) : null,
           E('span', { className: 'cw-notice-text' }, feedback.replace(/^[✓⚠] /, '')),
+          !removeProgress && removal?.id && removal.message===feedback && !videoMode && E('button',{
+            className:'cw-notice-undo','aria-label':'撤销移除',title:'撤销移除（'+(/Mac/.test(navigator.platform)?'⌘ Z':'Ctrl Z')+'）',
+            onClick:()=>{
+              post({type:'undo-removal',token:removal.token,removalId:removal.id});
+              setRemoval(null);setFeedback('');
+            }
+          },'撤销'),
           !removeProgress && tool('close', '关闭提示', null, () => setFeedback(''))
         ) : null,
         modelDialog && E(CanvasModelSettings, {
           category:modelDialog, onSelect:category => category === 'image' ? openImageSettings() : setModelDialog(category),
-          imageBusy:imageSettingsBusy, onClose:closeModelSettings, onAsk:askModelAgent,
+          imageBusy:imageSettingsBusy, imageSaved:imageSettings?.savedAt, onClose:closeModelSettings, onAsk:askModelAgent,
           setup:modelSetup, setSetup:setModelSetup, loadingImage:!!imageSettings?.loading
-        }, imageSettings && E('section', { className:'dsh-canvas-engine-card', hidden:modelDialog !== 'image', 'aria-label':'图像生成引擎' },
+        }, close=>imageSettings && E('section', { className:'dsh-canvas-engine-card', hidden:modelDialog !== 'image', 'aria-label':'图像生成引擎' },
             E('div', null,
               E('div', { className:'dsh-canvas-project-dialog-title' }, '图像生成引擎'),
               E('div', { className:'dsh-canvas-project-subtitle' }, '用于生图、编辑和擦除。文字识别与拆层分析还会使用当前聊天模型。')),
@@ -3491,7 +3619,7 @@
                   !(imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed) ? React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy, onClick: installDshCodex }, imageSettingsBusy ? '检查中…' : '检查兼容组件') : null,
                   imageSettings.health && imageSettings.health.dshCodex && imageSettings.health.dshCodex.installed && !imageSettings.health.dshCodex.authenticated ? React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy, onClick: startCodexLogin }, imageSettingsBusy ? '处理中…' : '使用 ChatGPT 登录') : null,
                   React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: () => refreshImageSettings('状态已刷新') }, '刷新状态'),
-                  React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: askDshToConfigure }, '让 DSH 帮我配置')
+                  React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: askDshToConfigure }, '请 DSH 检查订阅')
                 )
               ) : React.createElement('div', { className: 'dsh-canvas-engine-setup' },
                 React.createElement('div', { className: 'dsh-canvas-engine-api-grid' },
@@ -3508,44 +3636,91 @@
                   React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy || imageSetupIncomplete || (!(imageSettings.health && imageSettings.health.api && imageSettings.health.api.configured) && !String(imageSettings.apiKey || '').trim()), onClick: testApiSettings }, imageSettingsBusy ? '检测中…' : '保存并检测连接')
                 )
               ),
-              imageSettings.error ? React.createElement('div', { className: 'dsh-canvas-engine-error' }, '⚠ ' + imageSettings.error) : null,
-              imageSettings.notice ? React.createElement('div', { className: 'dsh-canvas-engine-notice' }, imageSettings.notice) : null,
+              imageSettings.error ? E('div', {role:'alert',className:'dsh-canvas-engine-error'},imageSettings.error) : null,
+              imageSettings.notice ? E('div', {role:'status',className:'dsh-canvas-engine-notice'},imageSettings.notice) : null,
               React.createElement(ToolchainCard, { toolchain, onRefresh: () => { fetch('/dsh-canvas/toolchain-status').then((r) => r.json()).then((d) => { if (d && d.ok) setToolchain(d.status); }).catch(() => {}); } }),
-              React.createElement('div', { className: 'dsh-canvas-engine-note' }, '安全说明：OAuth 与 API Key 分开保存，前端永远读不到完整凭据；不会写入画布项目、聊天消息或 Git 仓库。'),
+              E('div', {className:'dsh-canvas-engine-note'}, imageSetupIncomplete ?
+                '请先补全 API 地址、模型名称和密钥。密钥仅保存在本机。' : '已保存的密钥不会显示在画布项目中。请勿在聊天中粘贴密钥。'),
               React.createElement('div', { className: 'dsh-canvas-project-actions' },
-                React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: closeModelSettings }, '关闭'),
+                React.createElement('button', { className: 'dsh-canvas-tb', disabled: imageSettingsBusy, onClick: close }, '关闭'),
                 React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: imageSettingsBusy || imageSetupIncomplete, onClick: saveImageSettings }, imageSettingsBusy ? '保存中…' : '保存设置')
               )
             )
           )
         ),
-        projectDialog ? React.createElement('div', { className: 'dsh-canvas-project-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': '画布项目' },
+        guideOpen && on && E(CanvasGuide, {video:videoMode,ready:imageReady,selected:imageIds.length,exportCount,
+          close:()=>setGuideOpen(false), actions:{
+            new:startProject, open:openProjectList, pick:pickDesign, fit:fitImages, export:exportImages,
+            send:sendImages, video:()=>switchWorkspace(true), image:()=>switchWorkspace(false),
+            models:openVideoSettings, settings:openImageSettings, save:()=>saveExplicitly(false)
+          }}),
+        projectDialog && on ? E(WorkbenchDialog, { className:'dsh-canvas-project-dialog', label:'画布项目', page:projectDialog.mode,
+          onClose:()=>{
+            if (projectDialog.busy) return;
+            if (['rename','archive'].includes(projectDialog.mode)) backToProjects();
+            else setProjectDialog(null);
+          } },
           projectDialog.mode === 'new' ? React.createElement(React.Fragment, null,
-            React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '新建画布项目'),
-            React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '保存到当前工作区'),
-            React.createElement('div', { className: 'dsh-canvas-browser-path', title: projectInfo.cwd }, projectInfo.cwd),
-            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, maxLength: 80, 'aria-label': '项目名称', disabled: projectDialog.busy, value: projectDialog.value, placeholder: '输入项目名称', onChange: e => setProjectDialog({ ...projectDialog, error: '', value: e.target.value }), onKeyDown: e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void createProject(); } }),
-            projectDialog.error ? React.createElement('div', { role: 'alert', className: 'dsh-canvas-project-error' }, projectDialog.error) : null,
+            E('div', { className: 'dsh-canvas-project-dialog-title' }, projectDialog.files ? '为设计稿新建项目' : '新建画布项目'),
+            projectDialog.files && E('div',{className:'cw-file-line'},
+              benchIcon('assets',18),E('span',{title:projectDialog.files[0].name},projectDialog.files[0].name),
+              E('strong',null,'共 '+projectDialog.files.length+' 个文件')),
+            projectDialog.ignored > 0 && E('small',{role:'status'},'已跳过 '+projectDialog.ignored+' 个不支持或为空的文件'),
+            E('label',{className:'cw-name-field'}, '项目名称',
+              E('input', {className:'dsh-canvas-project-input', maxLength:80, 'aria-label':'项目名称', disabled:projectDialog.busy,
+                'aria-invalid':!!(projectDialog.error || projectDialog.value && nameProblem),
+                'aria-describedby':'cw-name-help', value:projectDialog.value, placeholder:'例如  夏季新品海报',
+                onChange:e => setProjectDialog({...projectDialog,error:'',value:e.target.value}),
+                onKeyDown:e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing && !e.isComposing && e.keyCode!==229){e.preventDefault();void createProject();}}})),
+            E('div',{id:'cw-name-help','aria-live':'polite'},
+              projectDialog.error || (nameProblem && projectDialog.value)
+                ? E('div',{role:'alert',className:'dsh-canvas-project-error'},projectDialog.error || nameProblem)
+                : E('div',{className:'dsh-canvas-project-subtitle'},'项目会自动保存在当前工作区，可从左上角的项目菜单找回。')),
+            E('div',{className:'dsh-canvas-browser-path cw-save-path',title:projectInfo.cwd},benchIcon('folder',16),
+              E('span',null,projectInfo.cwd), !nameProblem && E('strong',null,' / '+projectDialog.value.trim())),
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
               React.createElement('button', { className: 'dsh-canvas-tb', disabled: projectDialog.busy, onClick: () => setProjectDialog(null) }, '取消'),
-              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', disabled: projectDialog.busy || !projectDialog.value.trim(), onClick: createProject }, projectDialog.busy ? '创建中…' : '创建并打开')
+              E('button', {className:'dsh-canvas-tb dsh-canvas-project-confirm',disabled:projectDialog.busy || !!nameProblem,onClick:createProject},
+                projectDialog.busy ? '创建中…' : projectDialog.files ? '创建并导入' : '创建并打开')
             )
           ) : projectDialog.mode === 'rename' ? React.createElement(React.Fragment, null,
             React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, '重命名项目'),
             React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '项目文件夹会同步改名，画布内容和图片不会改变。'),
-            React.createElement('input', { className: 'dsh-canvas-project-input', autoFocus: true, value: projectDialog.value, placeholder: '输入新的项目名称', onChange: (e) => setProjectDialog({ ...projectDialog, value: e.target.value }), onKeyDown: (e) => { if (e.key === 'Escape') openProjectList(); if (e.key === 'Enter' && !e.nativeEvent.isComposing) renameProject(projectDialog.item, projectDialog.value); } }),
+            E('label',{className:'cw-name-field'}, '新项目名称',
+              E('input',{className:'dsh-canvas-project-input',maxLength:80,disabled:projectDialog.busy,
+                'aria-invalid':!!(nameProblem||projectDialog.error),'aria-describedby':'cw-rename-hint',
+                value:projectDialog.value,onChange:e=>setProjectDialog({...projectDialog,value:e.target.value,error:''}),
+                onKeyDown:e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing && !e.isComposing && e.keyCode!==229){
+                  e.preventDefault(); renameProject(projectDialog.item,projectDialog.value);
+                }}})),
+            E('div',{id:'cw-rename-hint','aria-live':'polite'},
+              projectDialog.error || nameProblem ? E('div',{className:'dsh-canvas-project-error',role:'alert'},projectDialog.error || nameProblem)
+                : E('div',{className:'dsh-canvas-project-subtitle'},'原名称　'+projectDialog.item.name)),
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
-              React.createElement('button', { className: 'dsh-canvas-tb', onClick: openProjectList }, '取消'),
-              React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: () => renameProject(projectDialog.item, projectDialog.value) }, '保存名称')
+              E('button',{className:'dsh-canvas-tb',disabled:projectDialog.busy,onClick:backToProjects},'取消'),
+              E('button',{className:'dsh-canvas-tb dsh-canvas-project-confirm',
+                disabled:projectDialog.busy || !!nameProblem || projectDialog.item.name===projectDialog.value.trim(),
+                onClick:()=>renameProject(projectDialog.item,projectDialog.value)},projectDialog.busy?'重命名中…':'保存名称')
             )
+          ) : projectDialog.mode === 'archive' ? E(React.Fragment,null,
+            E('div',{className:'dsh-canvas-project-dialog-title'},'将项目移到回收目录？'),
+            E('div',{className:'cw-archive-path'}, E('strong',null,projectDialog.item.name),E('div',null,projectDialog.item.path)),
+            E('div',{className:'dsh-canvas-project-subtitle'},
+              projectInfo.project===projectDialog.item.path && '当前画布会保存并关闭。',
+              '项目和素材会一起移入同级的「已删除画布项目」文件夹。需要恢复时，可在文件管理器里把项目移回原目录。'),
+            projectDialog.error && E('div',{className:'dsh-canvas-project-error',role:'alert'},projectDialog.error),
+            E('div',{className:'dsh-canvas-project-actions'},
+              E('button',{className:'dsh-canvas-tb',disabled:projectDialog.busy,onClick:backToProjects},'取消'),
+              E('button',{className:'dsh-canvas-tb cw-archive-button',disabled:projectDialog.busy,
+                onClick:()=>deleteProject(projectDialog.item)},projectDialog.busy?'移动中…':'移到回收目录'))
           ) : projectDialog.mode === 'list' ? React.createElement(React.Fragment, null,
-            projectDialog.reason === 'auto-add' ? React.createElement('div', { className: 'dsh-canvas-project-reason' }, '🎨 本聊天还没绑定画布项目——选择已有项目或新建一个,生成的图片会自动上画布;直接关闭则本次改回手动加入。') : null,
+            projectDialog.reason === 'auto-add' ? E('div',{className:'dsh-canvas-project-reason'},'请选择或新建项目，生成的图片会自动加入画布。关闭后，本次需手动加入。') : null,
             React.createElement('div', { className: 'dsh-canvas-project-dialog-heading' },
               React.createElement('div', null,
                 React.createElement('div', { className: 'dsh-canvas-project-dialog-title' }, projectDialog.reason === 'auto-add' ? '选择画布项目' : '管理项目'),
                 React.createElement('div', { className: 'dsh-canvas-project-subtitle' }, '项目独立保存，切换聊天后仍可重新打开。')
               ),
-              React.createElement('button', { className: 'dsh-canvas-project-dialog-close', title: '关闭', onClick: () => setProjectDialog(null) }, '×')
+              React.createElement('button', { className: 'dsh-canvas-project-dialog-close', title: '关闭', 'aria-label':'关闭项目管理', onClick: () => setProjectDialog(null) }, '×')
             ),
             projectInfo.project ? React.createElement('div', { className: 'dsh-canvas-project-current' },
               React.createElement('span', { className: 'dsh-canvas-project-current-icon' }, benchIcon('stack')),
@@ -3570,13 +3745,13 @@
                   React.createElement('time', null, new Date(item.updatedAt).toLocaleDateString())
                 ),
                 React.createElement('span', { className: 'dsh-canvas-project-card-actions' },
-                  React.createElement('button', { title: '重命名项目', onClick: () => setProjectDialog({ mode: 'rename', item, value: item.name }) }, '重命名'),
-                  React.createElement('button', { className: 'dsh-canvas-project-card-delete', title: '删除项目', onClick: () => deleteProject(item) }, '删除')
+                  E('button',{title:'重命名项目','aria-label':'重命名“'+item.name+'”',onClick:()=>setProjectDialog({mode:'rename',item,value:item.name})},'重命名'),
+                  E('button',{className:'dsh-canvas-project-card-delete',title:'移到回收目录','aria-label':'删除“'+item.name+'”',onClick:()=>setProjectDialog({mode:'archive',item})},'删除')
                 )
               ))
             ),
             React.createElement('div', { className: 'dsh-canvas-project-actions' },
-              React.createElement('button', { className: 'dsh-canvas-tb', onClick: importProject }, '导入项目'),
+              React.createElement('button', { className: 'dsh-canvas-tb', title:'在选定的素材文件夹中新建画布项目', onClick: importProject }, '从文件夹建项目'),
               React.createElement('button', { className: 'dsh-canvas-tb', onClick: () => browseDir(projectInfo.cwd) }, '浏览其他文件夹'),
               React.createElement('button', { className: 'dsh-canvas-tb dsh-canvas-project-confirm', onClick: startProject }, '新建项目')
             )
@@ -3811,8 +3986,8 @@
           videoMode ? '视频对话' : '画布对话', benchIcon('up', 14)) : null,
         comparing && !videoMode && imageReady ? E(MaterialViewer,{...comparing,key:comparing.items[0]?.id,compare:true,
           onChange:item=>setComparing({...comparing,item}),onClose:()=>setComparing(null)}) : null,
-        E('div', { className: 'dsh-canvas-frame-wrap',style:{'--rail':railWidth+'px'} }, imageRail,
-          E('div',{className:'cw-image-stage',style:{left:imageReady && !editorVisible ? railWidth : 0}},iframe,
+        E('div', { className: 'dsh-canvas-frame-wrap',style:expanded ? undefined : {'--rail':railWidth+'px'} }, imageRail,
+          E('div',{className:'cw-image-stage',inert:!imageReady || videoMode ? '' : undefined,style:{left:imageReady && !editorVisible ? 'var(--rail)' : 0}},iframe,
             imageReady ? E(ImageStrip, {
               key: projectInfo.project, bridge: imageStrip, snapshot: latestSnapshot, token: canvasLoadToken, panelWidth:panelWidth-railWidth, post,
               hidden: videoMode || !on || editorVisible || !!(materials || automationOpen || projectDialog || imageSettings || textRebuild || (layeredImage && !layeredImage.hidden))
@@ -3825,7 +4000,6 @@
                     batchStatus.review && batchStatus.review + ' 项需查看'].filter(Boolean).join(' · ') || '正在加入画布'),
               E('button', { title: '查看全部结果', 'aria-label': '查看全部结果', onClick: () => post({ type: 'fit-artboard', token: canvasLoadToken.current }) }, benchIcon('fit', 16)),
               E('button', { title: '收起任务提示', 'aria-label': '收起任务提示', onClick: () => setBatchHidden(batchStatus.key) }, benchIcon('close', 15))) : null,
-          projectDialog ? E('div', { className: 'cw-scrim', onClick: () => { if (!projectDialog.busy) setProjectDialog(null); } }) : null,
           videoOpened && projectInfo.project && status === 'ready' && !sceneBusy ? E(VideoWorkspace, {
             key: 'film-' + projectInfo.project, controlRef:graphControl, context: projectInfo, snapshot: latestSnapshot, setVideoTarget,
             dim: videoDim, toggleDim: toggleVideoDim,
@@ -3865,20 +4039,11 @@
               throw new Error('图片未及时加入，请在图文画布核对素材');
             }
           }) : null,
-          !projectInfo.project && !sceneBusy ? E('section', { className: 'cw-welcome' },
-            E('div', { className: 'cw-paper', 'aria-hidden': true },
-              E('i'), E('i'), E('i', null, benchIcon('assets', 32))),
-            E('h2', null, videoMode ? '视频工作台' : '设计工作台'),
-            E('p', null, videoMode ? '打开项目，连接图片、视频和提示词，生成分镜。' : '打开项目，拖入图片或直接从 Ps、Ai 取图。'),
-            E('div', { className: 'cw-start' },
-              E('button', { onClick: startProject, className: 'cw-primary' }, benchIcon('plus'), '新建项目'),
-              E('button', { onClick: openProjectList }, benchIcon('folder'), '打开项目')),
-            projectList.items.length > 0 && E('div', { className: 'cw-recent' },
-              E('h3', null, '最近项目'),
-              projectList.items.slice(0, 3).map(item => E('button', { key: item.path, title: item.path,
-                onClick: () => loadProject({ ...projectInfo, project: item.path }, true) },
-                benchIcon('folder'), E('strong', null, item.name), E('small', null, item.images + ' 张图片'), benchIcon('right', 14))))
-          ) : null,
+          !projectInfo.project && !sceneBusy && status!=='error' && E(CanvasWelcome,{
+            video:videoMode, start:startProject, open:openProjectList, choose:pickDesign,
+            onFiles:files=>importDesign(files,{target:projectInfo,token:canvasLoadToken.current}), list:projectList,
+            resume:item=>loadProject({...projectInfo,project:item.path},true)
+          }),
           sceneBusy || status === 'error' ? E('div', { className: 'cw-loading', role: 'status' },
             status === 'error' ? E('button', { className: 'dsh-canvas-tb', onClick: openProjectList }, '恢复失败，重新打开项目') : '正在恢复画布…'
           ) : null

@@ -1,6 +1,6 @@
 {
   "name": "@local/canvas-workbench",
-  "version": "1.9.64",
+  "version": "1.9.65",
   "private": true,
   "description": "DeepSeek Harness 的图文与视频画布。用 Agent 批量出图、编辑图层、搭建视频分镜，与 Photoshop 和 Illustrator 往返交稿。",
   "scripts": {
@@ -86,8 +86,8 @@
     "ag-psd": "^31.0.2"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "0.1.0-rc.7 || >=0.1.0 <0.2.0 || >=0.1.7-rc.1 <0.2.0 || >=0.2.0-rc.1 <0.3.0 || >=0.2.1-rc.1 <0.3.0",
-    "@deepseek-ai/dsh-llm": "0.1.0-rc.7 || >=0.1.0 <0.2.0 || >=0.1.7-rc.1 <0.2.0 || >=0.2.0-rc.1 <0.3.0 || >=0.2.1-rc.1 <0.3.0"
+    "@deepseek-ai/dsh-tools": "0.1.0-rc.7 || >=0.1.0 <0.2.0 || >=0.1.7-rc.1 <0.2.0 || >=0.2.0-rc.1 <0.3.0 || >=0.2.1-rc.1 <0.3.0 || 0.3.0-rc.2",
+    "@deepseek-ai/dsh-llm": "0.1.0-rc.7 || >=0.1.0 <0.2.0 || >=0.1.7-rc.1 <0.2.0 || >=0.2.0-rc.1 <0.3.0 || >=0.2.1-rc.1 <0.3.0 || 0.3.0-rc.2"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tools": {

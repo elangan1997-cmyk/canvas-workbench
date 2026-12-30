@@ -34,15 +34,26 @@
       return {...proposal, apiKey};
     }
 
-    function ModelSetupBar({category, disabled, onAsk, onFill}) {
+    function keyOnlySetup(data) {
+      return !!data.apiKey && !data.baseUrl && !data.model && !data.voice;
+    }
+
+    function ModelSetupBar({category, active, disabled, dirty, onAsk, onFill}) {
       const E = React.createElement, input = React.useRef(null);
       const [open, setOpen] = React.useState(false), [error, setError] = React.useState('');
-      const fill = () => {
+      const [replacing, setReplacing] = React.useState(false);
+      const reset = () => { setReplacing(false); setError(''); };
+      const fill = (confirmed = false) => {
         try {
           const data = parseCanvasModelPaste(input.current.value, category);
+          if (dirty && !keyOnlySetup(data) && !confirmed) {
+            setError('填入整组配置会替换当前表单中未保存的内容。要保留原内容，请取消粘贴。');
+            setReplacing(true);
+            return;
+          }
           input.current.value = '';
           onFill(data);
-          setOpen(false); setError('');
+          setOpen(false); reset();
         } catch (err) { setError(err.message); }
       };
       const ask = () => {
@@ -53,20 +64,21 @@
           setError('当前聊天已有草稿或输入框不可用。可在聊天中直接说“帮我配置' + modelSetupLabels[category] + ' API”。');
         } catch { setError('当前聊天不可用，请使用本机粘贴配置。'); }
       };
-      return E('section', {className:'cw-setup', 'aria-label':'API 配置助手'},
+      return E('section', {className:'cw-setup','data-for':category,hidden:!active,'aria-label':'API 配置助手'},
         E('div', {className:'cw-setup-actions'},
-          E('button', {type:'button',disabled:disabled || open,onClick:ask}, benchIcon('spark',16),'让 Agent 配置'),
-          E('span', null, '密钥只在本机填写'),
-          E('button', {type:'button',disabled,'aria-expanded':open,onClick:()=>{setError('');setOpen(!open);}},
+          E('button', {type:'button',disabled:disabled || open,onClick:ask,title:'把配置请求放入聊天输入框，确认后再发送'}, benchIcon('spark',16),'让 Agent 配置'),
+          E('span', null, '只发服务信息，密钥在本机填写'),
+          E('button', {type:'button',disabled,'aria-expanded':open,onClick:()=>{reset();setOpen(!open);}},
             open ? '取消粘贴' : '粘贴 API 配置', benchIcon(open?'up':'down',14))),
         open && E('div',{className:'cw-setup-local'},
           E('small',null,'可粘贴地址、模型 ID、API Key' + (category==='voice'?' 和音色 ID':'') + '，支持整段 JSON 或环境变量。仅在本机识别。'),
           E('div',{className:'cw-setup-actions'},
             E('input',{ref:input,type:'password', autoFocus:true, disabled, autoComplete:'new-password', spellCheck:false,
               'aria-label':'粘贴服务商配置',placeholder:'粘贴一组 API 信息或密钥',
-              onPaste:e=>{const text=e.clipboardData.getData('text/plain');if(text){e.preventDefault();e.currentTarget.value=text.replace(/[\r\n]+/g,' ');}},
-              onKeyDown:e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();fill();}}}),
-            E('button',{type:'button',disabled,onClick:fill},'填入设置'))),
+              onInput:reset,
+              onPaste:e=>{const text=e.clipboardData.getData('text/plain');if(text){e.preventDefault();reset();e.currentTarget.value=text.replace(/[\r\n]+/g,' ');}},
+              onKeyDown:e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();fill();}}}),
+            E('button',{type:'button',disabled,onClick:()=>fill(replacing)},replacing ? '替换当前填写' : '填入设置'))),
         error && E('small',{role:'alert'},error));
     }
 
@@ -82,5 +94,5 @@
 .cw-setup small[role=alert]{color:light-dark(#ad273d,#ffabb7)}
 .cw-setup-actions input{box-sizing:border-box;flex:1;min-width:100px;height:34px;font:inherit;padding:0 10px;border-radius:9px;background:var(--cw-surface);border:1px solid var(--cw-edge);color:var(--cw-ink);user-select:text}
 .cw-setup-local .cw-setup-actions button:enabled{background:#425edf;color:#fff;padding-inline:14px}
-@container cwmodels (max-width:440px){.cw-setup{padding:7px 8px}.cw-setup-actions span{display:none}.cw-setup-actions{gap:4px}}
+@container cwmodels (max-width:440px){.cw-setup{padding:7px 8px}.cw-setup-actions span{order:3;flex-basis:100%;padding-left:8px}.cw-setup-actions{gap:4px}}
 `;

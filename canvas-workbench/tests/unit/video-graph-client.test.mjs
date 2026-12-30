@@ -5,9 +5,33 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../../src/client/features/video-generation/02-Graph.js', import.meta.url), 'utf8');
-const { graphSeed, graphAssets, graphLinkProblem, graphLayout, graphFrame, graphResizeView, graphPostGroup, graphTypes, graphStarter, graphVideoChoice, graphVideoParams, graphFilmLinks, graphRelated } = vm.runInNewContext(
-  script + '\n({graphSeed, graphAssets, graphLinkProblem, graphLayout, graphFrame, graphResizeView, graphPostGroup, graphTypes, graphStarter, graphVideoChoice, graphVideoParams, graphFilmLinks, graphRelated})', { crypto: webcrypto });
+const { graphSeed, graphAssets, graphLinkProblem, graphLayout, graphFrame, graphReadingTarget, graphStep, graphResizeView, graphPostGroup, graphTypes, graphStarter, graphSwitchVideoModel, graphVideoChoice, graphVideoParams, graphFilmLinks, graphRelated } = vm.runInNewContext(
+  script + '\n({graphSeed, graphAssets, graphLinkProblem, graphLayout, graphFrame, graphReadingTarget, graphStep, graphResizeView, graphPostGroup, graphTypes, graphStarter, graphSwitchVideoModel, graphVideoChoice, graphVideoParams, graphFilmLinks, graphRelated})', { crypto: webcrypto });
 const list = [{ id:'p', kind:'psd' }, { id:'one' }, { id:'two' }];
+
+test('分栏优先显示下一步操作，前后切换节点不改变原连线、画面顺序和可读尺寸', () => {
+  const graph = graphStarter('video',['one']), nodes = graph.nodes;
+  const before = JSON.stringify(graph);
+  const [image, output] = nodes;
+  assert.equal(graphReadingTarget(nodes), output);
+  assert.equal(graphReadingTarget(nodes,image.id), image);
+  assert.equal(graphStep(nodes,'',1),image);
+  assert.equal(graphStep(nodes,image.id,-1),output);
+  assert.equal(graphStep(nodes,output.id,1),image);
+  assert.equal(graphStep([],'',-1),undefined);
+  const blank = graphStarter('video',[]).nodes;
+  assert.equal(graphReadingTarget(blank),blank[0]);
+  const many = graphStarter('board',['one','two']).nodes;
+  assert.equal(graphReadingTarget(many,'removed').type,'storyboard');
+  for (const item of nodes) {
+    const {x,z} = graphFrame([item],271,690,1.08);
+    assert.ok(z >= .9 && x + item.x*z >= 15 && x + (item.x+graphTypes[item.type][2])*z <= 256);
+    const compact = graphFrame([item],271,310,1.08,true);
+    assert.ok(compact.z>=.74 && compact.y+item.y*compact.z>=44);
+    assert.ok(compact.y+(item.y+graphTypes[item.type][3])*compact.z<=305);
+  }
+  assert.equal(JSON.stringify(graph),before);
+});
 
 test('四种快速开始均按合法方向连线，无重叠、无副作用，重复创建 ID 唯一', () => {
   const ids = Object.freeze(['b', 'a', 'b']);
@@ -251,4 +275,20 @@ test('回原片等待旧版本媒体就绪并验证实际解码时间，滑块�
   const canceled=restore(v,2.1,ctrl.signal);
   ctrl.abort();
   await assert.rejects(canceled,/定位失败/);
+});
+
+test('同一节点在模型间切换时更换可选范围，回到本机清除远程参数',()=>{
+  const a={id:'a',version:'A',resolutions:['480p','720p'],durations:[4,5,6],defaultResolution:'720p',defaultDuration:5};
+  const b={id:'b',version:'B',resolutions:['1080p'],durations:[8,12],defaultResolution:'1080p',defaultDuration:8};
+  const catalog={models:[a,b],defaultModelId:'a'}, local={maxSeconds:5};
+  const old={modelId:'a',modelVersion:'A',resolution:'480p',duration:6};
+  const next=graphSwitchVideoModel('b',catalog,local,old);
+  const view=graphVideoChoice(next,catalog,local,'9:16');
+  assert.deepEqual(view.resolutions,b.resolutions);assert.deepEqual(view.lengths,b.durations);
+  assert.deepEqual({...graphVideoParams(view)},{ratio:'9:16',modelId:'b',modelVersion:'B',resolution:'1080p',duration:8});
+  assert.equal(old.duration,6);
+  const offline=graphSwitchVideoModel('local',catalog,local,next);
+  assert.equal(offline.duration,5);assert.equal(offline.modelVersion,undefined);assert.equal(offline.resolution,undefined);
+  assert.equal(graphSwitchVideoModel('missing',catalog,local,old),null);
+  assert.equal(graphVideoChoice({...old,modelVersion:'old'},catalog,local,'9:16').lengths.length,0);
 });

@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { psdPreviewScale } from './psd-preview-scale.mjs';
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const target = join(pluginRoot, 'vendor', 'excalidraw-0.17.6.production.min.js');
@@ -34,8 +35,23 @@ const editorSuffix = ',canFitSidebar:r>i});return a!==l&&(e.device=Uo(Uo({},e.de
 const responsive = editorPrefix + 'e.isMobileBreakpoint(r,o)' + editorSuffix;
 const desktop = editorPrefix + '!1' + editorSuffix;
 const viewport = 'isLandscape:n>r,isMobile:e.isMobileBreakpoint(n,r)';
+// Excalidraw 0.17.6 rebuilds the raster cache of every visible photo after
+// each zoom. Quantize only PSD preview caches and keep smoothing when scaled.
+// The original export branch draws directly from the source, bypassing V.
+const cache = 'i=t?n.zoom:z.zoom,a=G.get(e)';
+const smooth = 'var Q=V(e,r,u),ee=n.imageSmoothingEnabled;null!=u&&u.shouldCacheIgnoreZoom';
+const preview = 'i=t&&!t.isExporting?(/*cw-psd-start*/' + psdPreviewScale.toString() +
+  '/*cw-psd-end*/)(e,n.zoom,window.devicePixelRatio):t?n.zoom:z.zoom,a=G.get(e)';
+const scaled = smooth + '||u&&Q.zoomValue!==u.zoom.value&&e.customData&&e.customData.dshSourceKind==="psd"';
 const source = await readFile(target, 'utf8');
-const raw = source.replace(svgException + '}', imageGuard + '}').replace(responsive, desktop);
+const base = source.replace(/\/\*cw-psd-start\*\/[\s\S]*?\/\*cw-psd-end\*\//,
+  ()=>'/*cw-psd-start*/' + psdPreviewScale.toString() + '/*cw-psd-end*/')
+  .replace(preview,cache).replace(scaled,smooth);
+if (base.split(cache).length !== 2 || base.split(smooth).length !== 2 || base.includes('cw-psd-start')) {
+  throw new Error('Excalidraw 图片缓存或平滑处理已变化，请核对 PSD 预览缩放补丁');
+}
+const raw = base.replace(svgException + '}', imageGuard + '}').replace(responsive, desktop)
+  .replace(cache,()=>preview).replace(smooth,scaled);
 if (raw.split(imageGuard + '}').length !== 2) throw new Error('请检查新版 Excalidraw 的 SVG 反色逻辑');
 if (raw.includes(responsive) || raw.split(desktop).length !== 2 || raw.split(viewport).length !== 2) {
   throw new Error('Excalidraw 编辑器或视口断点位置已变化，请重新核对桌面布局补丁');
@@ -45,15 +61,15 @@ const hits = raw.match(CONFIG_RE) ?? [];
 if (process.argv.includes('--check')) {
   const patched = raw === source && !hits.length && !raw.includes('AIza');
   console.log(patched
-    ? `vendor 补丁一致，已校验桌面布局、SVG 色彩及 Firebase 配置（sha256 ${createHash('sha256').update(raw).digest('hex').slice(0, 16)}…）`
-    : 'vendor 的桌面布局、SVG 色彩或 Firebase 配置补丁缺失，请运行 npm run patch:vendor');
+    ? `vendor 补丁一致，已校验桌面布局、PSD 缓存、SVG 色彩及 Firebase 配置（sha256 ${createHash('sha256').update(raw).digest('hex').slice(0, 16)}…）`
+    : 'vendor 的桌面布局、PSD 缓存、SVG 色彩或 Firebase 配置补丁缺失，请运行 npm run patch:vendor');
   process.exit(patched ? 0 : 1);
 }
 
 if (!hits.length) {
   if (!raw.includes('AIza')) {
     if (raw !== source) await writeFile(target, raw);
-    console.log(raw === source ? 'vendor 已是补丁状态,无需处理' : '桌面布局和深色 SVG 补丁已应用');
+    console.log(raw === source ? 'vendor 已是补丁状态,无需处理' : '桌面布局、PSD 缓存和深色 SVG 补丁已应用');
   } else {
     console.error('未匹配到已知的 Firebase 配置模式,但文件里仍有 AIza 字样——上游格式可能变化,请人工检查');
     process.exit(1);

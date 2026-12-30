@@ -261,6 +261,10 @@
       "note": "画布素材、视频分镜与本地导出"
     },
     {
+      "file": "app/01-FirstSteps.js",
+      "note": "新建项目、文件导入和按当前工作区提供的操作指南"
+    },
+    {
       "file": "app/02-CanvasOverlay.js",
       "note": "CanvasOverlay 主组件（素材库 / 引擎设置 / 编辑工具 / 主题同步）",
       "lines": [

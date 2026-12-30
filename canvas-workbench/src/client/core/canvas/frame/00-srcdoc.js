@@ -36,7 +36,8 @@ function workspacePendingBody(E, title, detail, elapsed, percent) {
 // Excalidraw (MIT, 完全开源商用) 版 iframe：替代 tldraw，保留相同 postMessage 协议。
 // 从 CDN 加载 React + Excalidraw UMD；离线/内网环境可能加载失败。
 const EXCALIDRAW_SRCDOC = `<!doctype html><html><head><meta charset="utf-8"><style>
-    .dsh-name-layer{position:absolute;inset:0;z-index:55;pointer-events:none;overflow:hidden}
+    /* Keep PSD badges above the drawing surface and below the native toolbar (z-index 4). */
+    .dsh-name-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}
     ${WORKBENCH_PENDING_STYLE}
     @keyframes dshSweep{0%{left:-35%}100%{left:100%}}.dsh-image-name-plain{position:absolute;box-sizing:border-box;user-select:none}
     /* Keep native tool bindings, drop-downs and keyboard handling at every split size. */
@@ -122,18 +123,40 @@ const EXCALIDRAW_SRCDOC = `<!doctype html><html><head><meta charset="utf-8"><sty
       .dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-selection-action{padding-inline:6px;gap:4px}
       .dsh-selection-toolbar>.dsh-selection-action.dsh-illustrator .dsh-action-label,.dsh-selection-toolbar>.dsh-selection-action.dsh-photoshop .dsh-action-label{display:none}
     }
-    @media(max-width:450px){
-      .dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-selection-action{padding-inline:7px;height:32px}
-      .dsh-selection-toolbar>.dsh-selection-action .dsh-action-label,.dsh-selection-more>.dsh-selection-action .dsh-action-label{display:none}
-    }
     .dsh-selection-action.dsh-danger{color:light-dark(#b62b38,#fda4af)}.dsh-selection-action.dsh-danger:hover{background:rgba(239,68,68,.12)}
     .dsh-selection-action.dsh-batch{color:light-dark(#274ec8,#c3d3ff);background:light-dark(#eaf0ff,#25375d);font-weight:650}
     .dsh-selection-action.dsh-batch:hover{color:#fff;background:#365bd8}
     .dsh-selection-toolbar>.dsh-selection-action.dsh-batch .dsh-action-label{display:inline}
     .dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-more-toggle{border-radius:15px}
     @media(max-width:710px){.dsh-selection-toolbar>.dsh-selection-action.dsh-photoshop .dsh-action-label,.dsh-selection-toolbar>.dsh-selection-action.dsh-illustrator .dsh-action-label{display:none}}
-    @media(max-width:515px){.dsh-selection-toolbar>.dsh-selection-action:not(.dsh-batch) .dsh-action-label,.dsh-selection-more>.dsh-selection-action .dsh-action-label{display:none}}
-    @media(max-width:355px){.dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-selection-action{padding-inline:5px}}
+    .dsh-selection-menu{width:min(264px,calc(100vw - 18px));right:var(--menu-inset,-1px);padding:7px;gap:2px}
+    .dsh-selection-menu .dsh-selection-action{min-height:33px;border-radius:8px;font-size:13px}
+    .dsh-selection-menu .dsh-danger{border-top:1px solid var(--dsh-line);margin-top:4px}
+    .dsh-selection-menu .dsh-batch{color:inherit;background:transparent;font-weight:500}
+    .dsh-selection-menu .dsh-batch:hover{background:var(--dsh-hover)}
+    .dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-more-toggle{height:33px;font-size:12px;min-width:32px}
+    .dsh-selection-toolbar>.dsh-selection-action.dsh-photoshop,.dsh-selection-toolbar>.dsh-selection-action.dsh-illustrator{padding-inline:5px}
+    .dsh-selection-toolbar>.dsh-selection-action.dsh-photoshop .dsh-action-label,.dsh-selection-toolbar>.dsh-selection-action.dsh-illustrator .dsh-action-label{display:none}
+    @media(max-width:449px){
+      .dsh-selection-toolbar{gap:2px;padding:3px}
+      .dsh-selection-toolbar>.dsh-selection-action,.dsh-selection-more>.dsh-selection-action{padding-inline:7px;height:32px}
+      .dsh-selection-toolbar>.dsh-selection-action svg,.dsh-selection-more>.dsh-more-toggle svg,.dsh-selection-toolbar>.dsh-selection-divider{display:none}
+      .dsh-selection-toolbar>.dsh-selection-action .dsh-action-label,.dsh-selection-more>.dsh-more-toggle .dsh-action-label{display:inline}
+    }
+    .dsh-blank-guide{box-sizing:border-box;position:absolute;z-index:3;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 32px));background:color-mix(in srgb,var(--dsh-surface,#fff) 96%,transparent);
+      pointer-events:none;padding:26px 14px;text-align:center;border:1.5px dashed color-mix(in srgb,var(--dsh-fg-muted,#576780) 42%,transparent);border-radius:18px;color:var(--dsh-fg,#222936);font:13px/1.65 "PingFang SC","Microsoft YaHei",sans-serif}
+    .dsh-blank-guide strong{font-size:17px;display:block;font-weight:630;margin:8px 0 3px}
+    .dsh-blank-guide p{color:var(--dsh-fg-muted,#586479);margin:0 0 17px;line-height:1.65}
+    .dsh-blank-guide>svg{color:light-dark(#3758d4,#a4b8ff);background:light-dark(#ebf0ff,#333f65);padding:10px;border-radius:13px;box-sizing:content-box}
+    .dsh-blank-guide button{pointer-events:auto;cursor:pointer;border:1px solid var(--dsh-line,#d6dce8);border-radius:9px;background:transparent;color:inherit;height:37px;font:550 13px/1 "PingFang SC","Microsoft YaHei",sans-serif;padding:0 14px}
+    .dsh-blank-guide button:hover{background:var(--dsh-hover,#edf0f6)}
+    .dsh-blank-guide button:first-of-type{background:#365bd8;border-color:#365bd8;color:white;margin-right:8px}
+    .dsh-blank-guide button:first-of-type:hover{background:#2b48b8}
+    .dsh-blank-guide button:last-child{position:absolute;right:7px;top:7px;height:30px;width:30px;border:none;font:18px Arial;padding:0;color:var(--dsh-fg-muted,#586479)}
+    .dsh-blank-guide button:focus-visible{outline:2px solid light-dark(#3958d7,#a4b8ff);outline-offset:2px}
+    @media(max-width:335px){.dsh-blank-guide{padding:21px 7px;width:calc(100% - 22px)}.dsh-blank-guide p{font-size:12px}.dsh-blank-guide button{padding:0 10px}}
+    @media(max-height:420px){.dsh-blank-guide{padding-block:11px}.dsh-blank-guide>svg{display:none}}
+    @media(max-height:286px){.dsh-blank-guide{display:none}}
     .dsh-name-layer .dsh-image-tag-corner.dsh-format-badge{width:auto;height:17px;line-height:17px;font-size:10px;letter-spacing:.3px;font-weight:700;padding:0 5px;border:0;border-radius:4px;box-shadow:0 1px 4px #0b1d371a;background:light-dark(#fff,#242936);color:light-dark(#254996,#b1ccff)}
     .dsh-automation-card{z-index:74;--tone:light-dark(#365bd8,#a2baff);pointer-events:none;position:absolute;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px 6px;box-sizing:border-box;padding:7px 9px 8px;overflow:hidden;border:1px solid var(--dsh-line,#d5ddeb);border-radius:9px;box-shadow:0 3px 13px #14295214,0 1px 2px #14295208;background:var(--dsh-surface,#fff);color:var(--dsh-fg,#24324d);font:550 11px/16px -apple-system,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums;user-select:none}
     .dsh-automation-card[data-tone="error"]{--tone:light-dark(#ba2d3f,#ff99a6)}
@@ -252,8 +275,8 @@ html,body,#ex-root,#ex-root>div,.excalidraw,.excalidraw-container{margin:0;width
     var snapshot=serialize(change.elements,change.appState,api&&api.getFiles?api.getFiles():change.files);
     post({type:"changed",snapshot:canvasFileDelta(snapshot,sentCanvasFiles,true),token:change.token});
   }
-  // An explicit snapshot is a read barrier, not an acknowledgment. Only the
-  // ordered changed stream advances the file baseline after the load handshake.
+  // An explicit snapshot is a read barrier, not an acknowledgment. Only
+  // ordered edits (changed and immediate deletion) advance the file baseline.
   function canvasFileDelta(snapshot,baseline,advance){
     var ids=Object.keys(snapshot.files),delta={},nextSent={};
     ids.forEach(function(id){
@@ -316,6 +339,10 @@ function importOrigin(state,baseX,baseY,width,height){
   });
   var right=-state.scrollX+(state.width-18)/zoom, bottom=-state.scrollY+(state.height-82)/zoom;
   var left=baseX,top=baseY;
+  if(!scene.length&&Number.isFinite(state.width)&&Number.isFinite(state.height)){
+    left=-state.scrollX+Math.max(16/zoom,(state.width/zoom-width)/2);
+    top=-state.scrollY+Math.max(90/zoom,(state.height/zoom-height)/2);
+  }
   if(left+width>right)left=-state.scrollX+Math.max(16/zoom,(state.width/zoom-width)/2);
   var free=function(x,y){return !scene.some(function(b){
     return x+width+24>b.left&&x<b.right+24&&y+height+40>b.top&&y<b.bottom+40;
@@ -370,6 +397,7 @@ function addImageDataURL(dataURL,dm,meta,resultSource){if(!api)throw new Error("
   if(resultSource)nextScene.commitToHistory=true;else nextScene.appState=Object.assign({},appState);
   api.updateScene(nextScene);
   if(resultSource)return el;
+  if(meta&&meta.importBatch)return el;
   if(!hasDrop&&!hasPos&&index===total-1){
     var batchToken=window.__dshSceneToken;
     setTimeout(function(){
@@ -594,10 +622,12 @@ function dims2(d,strict){return new Promise(function(res,rej){var i=new Image();
     state=state||empty;
     var selected=state.selectedElementIds||{},zoom=Number(state.zoom&&state.zoom.value)||1;
     var dx=Number(state.scrollX||0)*zoom+Number(state.offsetLeft||0),dy=Number(state.scrollY||0)*zoom+Number(state.offsetTop||0);
-    var labels=[],pending=[],ids=[],singleName="",singleKind="",singleBridge=null,x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+    var labels=[],pending=[],ids=[],objectCount=0,singleName="",singleKind="",singleBridge=null,x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
     for(var i=0;i<elements.length;i++){
       var item=elements[i];
-      if(!item||item.isDeleted||item.type!=="image")continue;
+      if(!item||item.isDeleted||item.id==="dsh_theme_backdrop")continue;
+      if(selected[item.id])objectCount++;
+      if(item.type!=="image")continue;
       var data=item.customData||{},active=!!selected[item.id],tag=data.dshTagColor||"";
       if(data.dshEditState==="processing")pending.push(item);
       if(!active&&!tag&&item.id!==editingId&&data.dshSourceKind==="image")continue;
@@ -622,7 +652,7 @@ function dims2(d,strict){return new Promise(function(res,rej){var i=new Image();
     }
     var toolbar=ids.length?{ids:ids,count:ids.length,left:Math.round((x0+x1)/2),top:y0-52,bottom:Math.round(y1)+14,
       bridge:ids.length===1?singleBridge:null,singleName:ids.length===1?singleName:"",singleKind:ids.length===1?singleKind:""}:null;
-    return {labels:labels,pending:pending.length?pendingOverlays(pending,state):[],toolbar:toolbar};
+    return {labels:labels,pending:pending.length?pendingOverlays(pending,state):[],toolbar:toolbar,objectCount:objectCount};
   }
   function selectionPlacement(anchor,width,height,barWidth,barHeight){
     var left=Math.max(8,Math.min(width-barWidth-8,Math.round(anchor.left-barWidth/2)));
@@ -652,11 +682,39 @@ function dims2(d,strict){return new Promise(function(res,rej){var i=new Image();
     var h=window.React.createElement;
     var art=icon==="Ps"||icon==="Ai"?h("span",{className:"dsh-adobe-icon "+icon.toLowerCase(),"aria-hidden":true},icon):
       h("svg",{viewBox:"0 0 24 24",fill:"none",stroke:"currentColor",strokeWidth:icon==="more"?4:1.75,strokeLinecap:"round",strokeLinejoin:"round","aria-hidden":true},h("path",{d:dshActionPaths[icon]}));
-    var caption=label==="Ps 编辑"||label==="Ai 编辑"?"编辑":label;
+    var caption=label==="Ps 编辑"?"在 Photoshop 中打开":label==="Ai 编辑"?"在 Illustrator 中打开":label;
     return h("button",Object.assign({type:"button","aria-label":label},props),art,h("span",{className:"dsh-action-label"},caption));
   }
   function duplicateSelectedImages(ids){if(!api||!Array.isArray(ids)||!ids.length)return;var selected={};ids.forEach(function(id){selected[id]=true;});var all=api.getSceneElements()||[],files=fileObject(api.getFiles?api.getFiles():{}),now=Date.now(),nextSelected={},copies=[];all.forEach(function(item,index){if(!item||item.type!=="image"||item.isDeleted||!selected[item.id])return;var token=now.toString(36)+"_"+index+"_"+Math.random().toString(36).slice(2,8),nextId="e_copy_"+token,source=files[item.fileId],nextFileId=source?("f_copy_"+token):item.fileId;if(source&&typeof api.addFiles==="function")api.addFiles([{id:nextFileId,dataURL:source.dataURL,mimeType:source.mimeType||"image/png",created:now,lastRetrieved:now}]);copies.push(Object.assign({},item,{id:nextId,fileId:nextFileId,x:Number(item.x||0)+36,y:Number(item.y||0)+36,index:undefined,seed:Math.floor(Math.random()*1e9),version:1,versionNonce:Math.floor(Math.random()*1e9),updated:now,isDeleted:false,customData:Object.assign({},item.customData||{})}));nextSelected[nextId]=true;});if(!copies.length)return;api.updateScene({elements:all.concat(copies),appState:Object.assign({},api.getAppState()||empty,{selectedElementIds:nextSelected}),commitToHistory:true});post({type:"duplicated",count:copies.length});}
-  function deleteSelectedImages(ids){if(!api||!Array.isArray(ids)||!ids.length)return;var selected={};ids.forEach(function(id){selected[id]=true;});var now=Date.now(),updated=(api.getSceneElements()||[]).map(function(item){if(!item||!selected[item.id])return item;return Object.assign({},item,{isDeleted:true,version:Number(item.version||1)+1,versionNonce:Math.floor(Math.random()*1e9),updated:now});});api.updateScene({elements:updated,appState:Object.assign({},api.getAppState()||empty,{selectedElementIds:{}}),commitToHistory:true});post({type:"deleted-selection",token:window.__dshSceneToken||"",count:ids.length,snapshot:serialize(updated,api.getAppState()||empty,api.getFiles()||{})});}
+  var recentRemoval=null,removalId=0;
+  function focusArtboard(){
+    var board=document.querySelector&&document.querySelector("#ex-root .excalidraw");
+    if(board&&board.focus)board.focus({preventScroll:true});
+  }
+  function removalStamp(elements){
+    return JSON.stringify(elements.filter(function(v){return !v.isDeleted;})
+      .map(function(v){return [v.id,v.versionNonce];}));
+  }
+  function deleteSelectedImages(ids){
+    if(!api||!Array.isArray(ids)||!ids.length)return;
+    var selected=new Set(ids),now=Date.now();
+    var updated=(api.getSceneElements()||[]).map(function(item){
+      if(!item||!selected.has(item.id))return item;
+      return Object.assign({},item,{isDeleted:true,version:Number(item.version||1)+1,versionNonce:Math.floor(Math.random()*1e9),updated:now});
+    });
+    var view=Object.assign({},api.getAppState()||empty,{selectedElementIds:{}});
+    cancelCanvasChange();
+    api.updateScene({elements:updated,appState:view,commitToHistory:true});
+    // The menu button is unmounted with the selection. Give keyboard shortcuts
+    // back to the native editor instead of leaving focus on the iframe body.
+    focusArtboard();
+    recentRemoval={id:++removalId,stamp:removalStamp(updated),ids:ids};
+    // Drop the removed file from the baseline now, so even an immediate Undo
+    // sends it back without copying every other PSD into the delete message.
+    var snapshot=serialize(updated,view,api.getFiles()||{});
+    post({type:"deleted-selection",token:window.__dshSceneToken||"",count:ids.length,removalId:removalId,
+      snapshot:canvasFileDelta(snapshot,sentCanvasFiles,true)});
+  }
   function svgText(value){return String(value||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/\"/g,"&quot;");}
   function editStatusDataURL(title,subtitle,state,ratio){var width=800,height=Math.max(360,Math.min(1200,Math.round(width/Math.max(.35,Math.min(2.4,Number(ratio)||1.6))))),failed=state==="failed",accent=failed?"#fb7185":"#60a5fa",safeTitle=svgText(title),safeSub=svgText(subtitle).slice(0,120),svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#111827"/><stop offset="1" stop-color="#1e293b"/></linearGradient><pattern id="p" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M0 28L28 0" stroke="#ffffff" stroke-opacity=".035" stroke-width="8"/></pattern></defs><rect width="100%" height="100%" rx="28" fill="url(#g)"/><rect width="100%" height="100%" rx="28" fill="url(#p)"/><rect x="3" y="3" width="794" height="'+(height-6)+'" rx="26" fill="none" stroke="'+accent+'" stroke-opacity=".65" stroke-width="6" stroke-dasharray="16 14"/>'+(failed?'<path d="M370 '+(height/2-70)+'l60 60m0-60l-60 60" stroke="'+accent+'" stroke-width="18" stroke-linecap="round"/>':'<circle cx="400" cy="'+(height/2-55)+'" r="42" fill="none" stroke="#334155" stroke-width="14"/><path d="M400 '+(height/2-97)+'a42 42 0 0 1 42 42" fill="none" stroke="'+accent+'" stroke-width="14" stroke-linecap="round"/>')+'<text x="400" y="'+(height/2+40)+'" fill="#f8fafc" font-family="PingFang SC, sans-serif" font-size="38" font-weight="700" text-anchor="middle">'+safeTitle+'</text><text x="400" y="'+(height/2+88)+'" fill="#94a3b8" font-family="PingFang SC, sans-serif" font-size="21" text-anchor="middle">'+safeSub+'</text></svg>';return "data:image/svg+xml;base64,"+btoa(unescape(encodeURIComponent(svg)));}
   function createEditPlaceholder(item,subtitle){if(!api||!item)throw new Error("画布尚未就绪");var source=(api.getSceneElements()||[]).find(function(el){return el&&el.id===item.id&&el.type==="image"&&!el.isDeleted;});if(!source)throw new Error("原图片已不在画布中");var now=Date.now(),token=now.toString(36)+"_"+Math.random().toString(36).slice(2,9),requestId="edit_"+token,id="e_edit_pending_"+token,fileId="f_edit_pending_"+token,ratio=Number(source.width||1)/Math.max(1,Number(source.height||1)),dataURL=editStatusDataURL("图片修改中…",subtitle||"处理中 · 完成后自动替换", "processing",ratio),selected={};selected[id]=true;api.addFiles([{id:fileId,dataURL:dataURL,mimeType:"image/svg+xml",created:now,lastRetrieved:now}]);var placeholder=Object.assign({},source,{id:id,fileId:fileId,x:Number(source.x||0)+Number(source.width||240)+70,y:Number(source.y||0),index:undefined,seed:Math.floor(Math.random()*1e9),version:1,versionNonce:Math.floor(Math.random()*1e9),updated:now,isDeleted:false,customData:Object.assign({},source.customData||{},{dshFileName:"图片修改中…",dshSourcePath:"",dshSourceMtime:0,dshSourceKind:"placeholder",dshManaged:false,dshEditTitle:"图片修改中…",dshEditSubtitle:subtitle||"处理中 · 完成后自动替换",dshEditStartedAt:now,dshEditState:"processing",dshEditRequestId:requestId})});api.updateScene({elements:(api.getSceneElements()||[]).concat([placeholder]),appState:Object.assign({},api.getAppState()||empty,{selectedElementIds:selected}),commitToHistory:true});setTimeout(function(){if(api&&typeof api.scrollToContent==="function")api.scrollToContent([placeholder],{fitToContent:false,animate:true});},60);return {requestId:requestId,placeholderId:id};}
@@ -1174,6 +1232,7 @@ function Main(){
     var barRef=window.React.useRef(null),sceneRef=window.React.useRef(null);
     var viewport=useState({width:window.innerWidth,height:window.innerHeight}),view=viewport[0],setView=viewport[1];
     var roomy=view.width>=630;
+    var blank=useState(false),showBlank=blank[0],setBlank=blank[1];
     var propState=useState(""),propertiesFor=propState[0],setPropertiesFor=propState[1];
     var selectionKey=toolbar?toolbar.ids.join("|"):"";
     useEffect(function(){setPropertiesFor("");},[selectionKey]);
@@ -1203,10 +1262,12 @@ function Main(){
       var pos=selectionPlacement(toolbar,view.width,view.height,bar.offsetWidth,bar.offsetHeight);
       bar.style.left=pos.left+"px";bar.style.top=pos.top+"px";
       bar.style.setProperty("--menu-space",pos.space+"px");
+      bar.style.setProperty("--menu-inset",Math.min(0,pos.left+bar.offsetWidth-Math.min(264,view.width-18)-9)+"px");
       bar.toggleAttribute("data-above",pos.above);
     },[toolbar,view]);
     useLayoutEffect(function(){
       if(!moreOpen)return;
+      post({type:'selection-menu-open',token:window.__dshSceneToken});
       var dismiss=function(e){
         if(e.type==="keydown"){
           if(e.key!=="Escape"||e.isComposing)return;
@@ -1225,19 +1286,23 @@ function Main(){
     var canvasChangeHandlerRef=window.React.useRef(null);
     var updateLabels=function(elements,appState){
       var data=imageNameLabels(elements,appState,editing&&editing.id);
-      updateToolbar(data.toolbar);
+      updateToolbar(data.toolbar,data.objectCount);
       var next=data.labels,signature=next.map(function(item){return [item.id,item.name,item.displayName,item.left,item.top,item.width,item.fontSize,item.height,item.selected,item.tag,item.fmt].join(":");}).join("|");if(signature!==lr.current){lr.current=signature;setLabels(next);}var pn=data.pending,ps=pn.map(function(p){return [p.id,p.left,p.top,p.width,p.height,p.title,p.subtitle,p.queued,p.startedAt,p.angle].join(":");}).join("|");if(ps!==pr.current){pr.current=ps;setPending(pn);}};
-    var updateToolbar=function(next){
+    var updateToolbar=function(next,objectCount){
       var key=next?next.ids.join("|"):"";
-      if(key!==lastSelection.current){
-        lastSelection.current=key;
-        if(!hydrating)post({type:"image-selection",ids:next?next.ids:[],token:window.__dshSceneToken||""});
+      var ids=next?next.ids:[],selection=objectCount!==ids.length?key+"#"+objectCount:key;
+      if(selection!==lastSelection.current){
+        lastSelection.current=selection;
+        var message={type:"image-selection",ids:ids,token:window.__dshSceneToken||""};
+        if(objectCount!==ids.length)message.objectCount=objectCount;
+        if(!hydrating)post(message);
       }
       var signature=next?[key,next.left,next.top,next.bottom,next.singleName,next.singleKind,next.bridge&&next.bridge.jobId].join(":"):"";
       if(signature!==tr.current){tr.current=signature;setToolbar(next);}
     };
     requestSceneLoad=function(saved,sceneToken,initialFiles){
       if(sceneToken!==window.__dshSceneToken)return;
+      setBlank(false);
       var elements=(saved.elements||[]).filter(function(item){return item&&item.id!=="dsh_theme_backdrop"&&!(item.customData&&item.customData.dshChatGen&&item.customData.dshChatGenState==="processing");}).map(function(item,itemIndex){var normalized=Object.assign({},item,{index:item.index||("a"+itemIndex)});if(item.type!=="image")return normalized;return Object.assign({strokeColor:"transparent",backgroundColor:"transparent",fillStyle:"solid",strokeWidth:1,strokeStyle:"solid",roughness:0,opacity:100,frameId:null,status:"saved",scale:[1,1]},normalized,{status:item.status||"saved",scale:Array.isArray(item.scale)?item.scale:[1,1],frameId:item.frameId||null});});
       var now=Date.now(),files={},usedFileIds={};
       elements.forEach(function(item){if(item&&item.type==="image"&&!item.isDeleted&&item.fileId)usedFileIds[item.fileId]=true;});
@@ -1283,7 +1348,12 @@ function Main(){
         if(Object.keys(files).length&&typeof api.addFiles==="function")api.addFiles(Object.keys(files).map(function(k){return files[k];}));
         setTimeout(function(){
           if(sceneToken!==window.__dshSceneToken)return;
-          api.updateScene({elements:elements,appState:targetAppState,commitToHistory:false});updateLabels(elements,targetAppState);setTimeout(function(){if(sceneToken!==window.__dshSceneToken)return;repairPsdAspectRatios().catch(function(err){if(sceneToken===window.__dshSceneToken)post({type:"error",message:"PSD 比例修复失败: "+String(err&&err.message||err)});});},120);
+          // resetScene clears undo history but does not resume its recorder.
+          // Start at this restored scene, never the transient empty canvas.
+          if(api.history&&typeof api.history.clear==="function")api.history.clear();
+          api.updateScene({elements:elements,appState:targetAppState,commitToHistory:true});
+          updateLabels(elements,targetAppState);
+          setTimeout(function(){if(sceneToken!==window.__dshSceneToken)return;repairPsdAspectRatios().catch(function(err){if(sceneToken===window.__dshSceneToken)post({type:"error",message:"PSD 比例修复失败: "+String(err&&err.message||err)});});},120);
           setTimeout(function(){
             if(sceneToken!==window.__dshSceneToken)return;
             var sceneElements=api&&api.getSceneElements?api.getSceneElements():[];var sceneFiles=api&&api.getFiles?fileObject(api.getFiles()):{};
@@ -1295,6 +1365,7 @@ function Main(){
             var diagRoot=document.getElementById("ex-root"),diagCanvas=diagRoot?diagRoot.querySelectorAll("canvas").length:0,diagButtons=diagRoot?diagRoot.querySelectorAll("button").length:0;
             if(sceneElements.length===expectedElements){
               hydrating=false;
+              setBlank(!sceneElements.length);
               var loaded=serialize(sceneElements,api.getAppState?api.getAppState():saved.appState,sceneFiles);
               resetSentCanvasFiles(loaded.files);
               post({type:"loaded",token:sceneToken,snapshot:initialFiles?canvasFileDelta(loaded,initialFiles,false):loaded});
@@ -1356,6 +1427,7 @@ function Main(){
       },96);
     }
     var onCanvasChange=function(el,st,fl){
+      if(showBlank&&!hydrating&&(el.length||st&&st.activeTool&&st.activeTool.type!=="selection"))setBlank(false);
       var moving=st&&(st.selectedElementsAreBeingDragged||st.isResizing||st.isRotating||st.selectionElement||st.shouldCacheIgnoreZoom);
       if(sceneRef.current)updateCanvasDots(sceneRef.current,st);
       if(automationItems.length)syncAutomationCards(el,st||empty);
@@ -1390,10 +1462,26 @@ function Main(){
         onClick:function(){if(!hydrating)post({type:'open-adobe-original',token:window.__dshSceneToken||'',app:original.app,jobId:original.jobId});}});
     }
     var layersAction=toolbar&&toolbar.count===1&&(toolbar.singleKind||"image")==="image"?selectionButton('layers','拆层',{'aria-label':'图片拆层',className:'dsh-selection-action dsh-layered-image-action',title:'拆分图片为独立图层，导出 AI、PSD 或 SVG',onClick:function(){requestLayeredImage(toolbar.ids[0]);}}):null;
+    var batchAction=toolbar?selectionButton('batch','批处理',{className:'dsh-selection-action dsh-batch',title:'批处理所选图片',onClick:function(){if(!hydrating)post({type:'open-batch',token:window.__dshSceneToken||'',ids:toolbar.ids});}}):null;
+    var chatAction=toolbar?selectionButton('chat','附到聊天',{'aria-label':'附到聊天输入框',className:'dsh-selection-action',title:'先添加到聊天输入框，确认后再发送',onClick:function(){sendSelectionToChat(toolbar.ids);}}):null;
+    var psAction=toolbar&&(originalPs?sourceAction(true):toolbar.count===1?selectionButton('Ps',toolbar.singleKind==='psd'?'打开 PSD':'Ps 编辑',{'aria-label':toolbar.singleKind==='psd'?'打开 PSD':'Ps 编辑',className:'dsh-selection-action dsh-photoshop',title:toolbar.singleKind==='psd'?'在 Photoshop 中打开 PSD 原文件':'在 Photoshop 中打开链接文件；保存后自动刷新画布',onClick:function(){openInPhotoshop(toolbar.ids[0]);}}):null);
+    var aiAction=toolbar&&(originalAi?sourceAction(false):toolbar.count===1?selectionButton('Ai','Ai 编辑',{'aria-label':'AI 编辑',className:'dsh-selection-action dsh-illustrator',title:'在 Adobe Illustrator 中打开原文件，保存后刷新画布',onClick:function(){openInIllustrator(toolbar.ids[0]);}}):null);
+    var directChat=view.width>=525||toolbar&&toolbar.count>1;
+    var directAdobe=view.width>=312;
+
     canvasChangeHandlerRef.current=onCanvasChange;
     if(!canvasNodeRef.current)canvasNodeRef.current=window.React.createElement(window.ExcalidrawLib.Excalidraw,{excalidrawAPI:function(a){api=a;if(!ready){ready=true;post({type:"ready"})}},initialData:{elements:[],appState:empty,files:{}},onChange:function(el,st,fl){if(canvasChangeHandlerRef.current)canvasChangeHandlerRef.current(el,st,fl);},viewModeEnabled:false,zenModeEnabled:false,langCode:"zh-CN"});
     return window.React.createElement('div',{className:toolbar&&!showProperties?'dsh-photo-mode':'',style:{position:'absolute',inset:0}},
       window.React.createElement('div',{ref:sceneRef,style:{position:'absolute',inset:0}},canvasNodeRef.current),
+      showBlank&&!hydrating?window.React.createElement("section",{className:"dsh-blank-guide","aria-label":"开始编辑"},
+        window.React.createElement("svg",{viewBox:"0 0 24 24",width:26,height:26,fill:"none",stroke:"currentColor",strokeWidth:1.6,strokeLinejoin:"round",strokeLinecap:"round","aria-hidden":true},
+          window.React.createElement("path",{d:"M13 4H5Q3 4 3 6V18Q3 20 5 20H19Q21 20 21 18V11M3 17L9 11L13 15L16 12L21 17M16 5H22M19 2V8M9 8h.1"})),
+        window.React.createElement("strong",null,"拖入或粘贴设计稿"),
+        window.React.createElement("p",null,"也可以用上方工具直接绘制"),
+        window.React.createElement("button",{type:"button",onClick:function(){post({type:"choose-design-file",token:window.__dshSceneToken});}},"选择文件"),
+        window.React.createElement("button",{type:"button",onClick:function(){setBlank(false);api.setActiveTool({type:"text"});post({type:"hint",message:"点击画布放置文字，按 Esc 结束编辑",token:window.__dshSceneToken});}},"添加文字"),
+        window.React.createElement("button",{type:"button","aria-label":"隐藏起步提示",onClick:function(){setBlank(false);}},"×")
+      ):null,
       window.React.createElement('div',{className:'dsh-name-layer',ref:labelLayer},cards.map(renderAutomationCard),pending.map(renderPending),labels.filter(function(item){return (editing&&editing.id===item.id)||item.selected||item.tag||item.fmt;}).map(function(item){var inputWidth=Math.max(190,item.width);var labelStyle={left:Math.max(6,Math.min(window.innerWidth-inputWidth-12,item.left))+'px',top:Math.max(102,Math.min(window.innerHeight-6,item.top))+'px',width:inputWidth+'px',minWidth:item.minWidth+'px',maxWidth:item.maxWidth+'px',height:item.height+'px',padding:'3px '+item.paddingX+'px',fontSize:item.fontSize+'px',lineHeight:Math.max(10,item.height-6)+'px',borderRadius:Math.max(4,Math.round(6*item.fontSize/11))+'px',transform:'translateY(-'+item.offsetY+'px)'};return editing&&editing.id===item.id
         ?window.React.createElement('input',{key:item.id,className:'dsh-image-name-input',style:labelStyle,autoFocus:true,value:editing.value,spellCheck:false,onPointerDown:function(e){e.stopPropagation()},onChange:function(e){setEditing({id:item.id,value:e.target.value})},onBlur:commitName,onKeyDown:function(e){e.stopPropagation();if(e.nativeEvent&&e.nativeEvent.isComposing)return;if(e.key==='Enter')commitName();else if(e.key==='Escape')setEditing(null)}})
         :item.selected
@@ -1404,19 +1492,23 @@ function Main(){
             item.tag?window.React.createElement('span',{className:'dsh-image-tag-corner',style:{left:(item.left+(item.fmt?39:0))+'px',top:ctop,width:csz+'px',height:csz+'px',borderWidth:cbd+'px',borderRadius:'50%',background:DSH_TAG_HEX[item.tag]||'#888'}}):null);})();}),toolbar?window.React.createElement('div',{ref:barRef,className:'dsh-selection-toolbar',role:'group','aria-label':'图片操作',onPointerDown:function(e){e.stopPropagation();},onClick:function(e){e.stopPropagation();}},
         toolbar.count>1?window.React.createElement('span',{className:'dsh-selection-count'},'已选 '+toolbar.count+' 张'):null,
         toolbar.count>1?window.React.createElement('span',{className:'dsh-selection-divider'}):null,
-        selectionButton('batch','批处理',{className:'dsh-selection-action dsh-batch',title:'批处理所选图片',onClick:function(){if(!hydrating)post({type:'open-batch',token:window.__dshSceneToken||'',ids:toolbar.ids});}}),
-        selectionButton('chat','发聊天',{'aria-label':'发送至聊天',className:'dsh-selection-action dsh-primary',title:'把所选图片附加到聊天输入框',onClick:function(){sendSelectionToChat(toolbar.ids);}}),
-        toolbar.count===1?selectionButton('edit','编辑',{'aria-label':'编辑图片',className:'dsh-selection-action',title:'不经过主聊天，直接输入图片修改需求',onClick:function(){openImageEditor('edit',toolbar.ids[0]);}}):null,
+        toolbar.count>1?batchAction:null,
+        toolbar.count===1?selectionButton('edit','AI 改图',{'aria-label':'编辑图片',className:'dsh-selection-action dsh-primary',title:'描述修改需求，使用已设置的图像模型生成新图',onClick:function(){openImageEditor('edit',toolbar.ids[0]);}}):null,
         toolbar.count===1?selectionButton('cut','去背景',{'aria-label':'去除背景',className:'dsh-selection-action',title:'本地 rembg birefnet-general-lite 去除背景；首次使用自动准备环境和模型',onClick:function(){requestBackgroundRemoval(toolbar.ids[0]);}}):null,
-        toolbar.count===1&&["image","psd"].indexOf(toolbar.singleKind||"image")>=0?selectionButton('text','文字',{'aria-label':'编辑文字',className:'dsh-selection-action dsh-text-rebuild-action',title:'框选后由当前聊天模型理解文字，并生成可在 Photoshop 中继续编辑的 PSD',onClick:function(){requestTextRebuild(toolbar.ids[0]);}}):null,
+        toolbar.count===1&&["image","psd"].indexOf(toolbar.singleKind||"image")>=0?selectionButton('text','改文字',{'aria-label':'编辑文字',className:'dsh-selection-action dsh-text-rebuild-action',title:'框选后由当前聊天模型理解文字，并生成可在 Photoshop 中继续编辑的 PSD',onClick:function(){requestTextRebuild(toolbar.ids[0]);}}):null,
         roomy?eraseAction:null,
         roomy?layersAction:null,
-        toolbar.count===1?window.React.createElement('span',{className:'dsh-selection-divider'}):null,
-        originalPs?sourceAction(true):toolbar.count===1?selectionButton('Ps',toolbar.singleKind==='psd'?'打开 PSD':'Ps 编辑',{'aria-label':toolbar.singleKind==='psd'?'打开 PSD':'Ps 编辑',className:'dsh-selection-action dsh-photoshop',title:toolbar.singleKind==='psd'?'在 Photoshop 中打开 PSD 原文件':'在 Photoshop 中打开链接文件；保存后自动刷新画布',onClick:function(){openInPhotoshop(toolbar.ids[0]);}}):null,
-        originalAi?sourceAction(false):toolbar.count===1?selectionButton('Ai','Ai 编辑',{'aria-label':'AI 编辑',className:'dsh-selection-action dsh-illustrator',title:'在 Illustrator 中打开原文件；保存后自动刷新画布',onClick:function(){openInIllustrator(toolbar.ids[0]);}}):null,
+        directChat?chatAction:null,
+        toolbar.count===1&&directAdobe?window.React.createElement('span',{className:'dsh-selection-divider'}):null,
+        directAdobe?psAction:null,
+        directAdobe?aiAction:null,
         window.React.createElement('div',{className:'dsh-selection-more'},
           selectionButton('more','更多',{'aria-label':'更多',className:'dsh-selection-action dsh-more-toggle',title:'更多操作','aria-expanded':moreOpen,'aria-controls':moreOpen?'dsh-selection-menu':undefined,onClick:function(e){e.stopPropagation();setMoreOpen(!moreOpen);}}),
           moreOpen?window.React.createElement('div',{className:'dsh-selection-menu',id:'dsh-selection-menu',role:'group','aria-label':'更多操作',onWheel:function(e){e.stopPropagation();},onClick:function(e){e.stopPropagation();setMoreOpen(false);}},
+            !directChat?chatAction:null,
+            toolbar.count===1?batchAction:null,
+            !directAdobe?psAction:null,
+            !directAdobe?aiAction:null,
             originalPs||originalAi?selectionButton(originalPs?'Ps':'Ai','编辑提取图',{className:'dsh-selection-action',title:'单独编辑画布中的 PNG，保存后刷新预览',onClick:function(){(originalPs?openInPhotoshop:openInIllustrator)(toolbar.ids[0]);}}):null,
             window.React.createElement('div',{className:'dsh-tag-palette',title:'Mac 式颜色标记：整理画布时可按颜色筛选',onClick:function(e){e.stopPropagation();}},
               window.React.createElement('span',{style:{color:'var(--dsh-fg-muted,#94a3b8)',font:'600 11px/1 ui-rounded,"SF Pro Rounded",sans-serif',whiteSpace:'nowrap'}},'标记'),
@@ -1434,7 +1526,7 @@ function Main(){
             ),
             selectionButton('duplicate','复制',{'aria-label':'复制',className:'dsh-selection-action',title:'在画布中创建副本',onClick:function(){duplicateSelectedImages(toolbar.ids);}}),
             toolbar.count===1?selectionButton('edit','重命名',{'aria-label':'重命名',className:'dsh-selection-action',title:'修改图片文件名（不显示扩展名）',onClick:function(){setEditing({id:toolbar.ids[0],value:displayImageName(toolbar.singleName)});}}):null,
-            selectionButton('trash','删除',{'aria-label':'删除',className:'dsh-selection-action dsh-danger',title:'移入画布回收站，可撤销',onClick:function(){deleteSelectedImages(toolbar.ids);}}),
+            selectionButton('trash','删除',{'aria-label':'删除',className:'dsh-selection-action dsh-danger',title:'从画布移除，可用 ⌘ Z 或 Ctrl Z 撤销',onClick:function(){deleteSelectedImages(toolbar.ids);}}),
           ):null
         ),
       ):null),
@@ -1476,34 +1568,114 @@ function uniqueExternalFiles(list){var seen=new Set();return list.filter(functio
 function externalFileKind(file){var name=String(file&&file.name||"");if(!name||name.charAt(0)==="."||name.slice(0,2)==="._")return"";var m=/\.([a-z0-9]+)$/i.exec(name),ext=m?m[1].toLowerCase():"",mime=String(file&&file.type||"").toLowerCase();if(ext==="psd"||mime==="image/vnd.adobe.photoshop")return"psd";if(ext==="svg")return"svg";if(ext==="pdf")return"pdf";if(ext==="ai")return"ai";if(["png","jpg","jpeg","webp","gif","avif","bmp"].indexOf(ext)>=0||(mime.indexOf("image/")===0&&mime!=="image/vnd.adobe.photoshop"))return"image";return"";}
 function isSupportedExternalFile(file){return !!externalFileKind(file);}
 function transferHas(dt,type){return Array.prototype.indexOf.call(dt&&dt.types||[],type)>=0;}
-async function importCanvasFiles(files,token,px,py){
-    if(!token||token!==window.__dshSceneToken||hydrating||!api)return;
-    var batch=files.every(function(file){return externalFileKind(file)==="image";});
-    for(var i=0;i<files.length;i+=1){
-      var file=files[i],kind=externalFileKind(file);
-      if(kind==="image"){
-        var prepared=await prepareExternalImage(file);
-        if(token!==window.__dshSceneToken||hydrating)return;
-        addImageDataURL(prepared.dataURL,prepared.dm,{name:file.name,path:"",externalDrop:true,
-          batchIndex:batch?i:0,batchTotal:batch?files.length:1,
-          dropClientX:files.length===1?px:undefined,dropClientY:files.length===1?py:undefined});
-      }else{
-        // A structured-cloned File shares its backing store. Keep PSD bytes out
-        // of the renderer's base64 strings and JSON request bodies.
-        var sourcePath=typeof file.path==="string"?file.path:"",binary=!sourcePath&&kind==="psd";
-        var dataURL=sourcePath||binary?"":await blobToDataURL(file);
-        if(token!==window.__dshSceneToken||hydrating)return;
-        parent.postMessage({type:"import-external-file",token:token,explicit:true,sourcePath:sourcePath,name:file.name,kind:kind,file:binary?file:null,dataURL:dataURL},"*");
-      }
+// Keep a single host upload in flight. Once it has a receipt, rendering the
+// preview can overlap the next PSD upload without changing insertion order.
+var sourceReceipt=null,activeImport=null,importSerial=0;
+function requestDesignPreview(file,kind,token,dataURL,sourcePath,binary){
+  return new Promise(function(resolve,reject){
+    var requestId="design-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+    var timer=setTimeout(function(){finish(null,"读取预览超时，请检查文件或重试");},120000);
+    function finish(image,error){
+      clearTimeout(timer);
+      if(sourceReceipt&&sourceReceipt.requestId===requestId)sourceReceipt=null;
+      if(!image||error)reject(new Error(error||"没有收到文件预览"));else resolve(image);
     }
+    sourceReceipt={requestId:requestId,token:token,finish:finish};
+    // A structured-cloned File shares its backing store, without base64 PSD bytes.
+    try{window.parent.postMessage({type:"import-external-file",requestId:requestId,token:token,explicit:true,
+      sourcePath:sourcePath,name:file.name,kind:kind,file:binary?file:null,dataURL:dataURL},"*");}
+    catch(error){finish(null,error.message);}
+  });
 }
-window.addEventListener("dragover",function(e){var files=e.dataTransfer&&e.dataTransfer.files;if((files&&Array.prototype.some.call(files,isSupportedExternalFile))||transferHas(e.dataTransfer,"application/x-dsh-material")){e.preventDefault();e.stopImmediatePropagation();e.dataTransfer.dropEffect="copy";}},true);
+async function importCanvasFiles(files,token,px,py,ignored){
+  var valid=function(){return token&&token===window.__dshSceneToken&&!hydrating&&api;};
+  if(!valid())return;
+  var total=files.length,failures=[],inserted=[];
+  if(!total){post({type:"error",token:token,message:"请选择图片、PSD、AI、SVG 或 PDF 文件"});return;}
+  var start=api.getAppState(),job=activeImport={id:++importSerial,token:token,stopped:false};
+  var columns=Math.min(5,Math.ceil(Math.sqrt(total*(start.width>start.height?1.6:.72))));
+  var pending=null;
+  function progress(index,through){
+    post({type:"import-progress",token:token,jobId:job.id,index:index+1,through:through+1,total:total,
+      name:files[index].name||"图片"});
+  }
+  function readPsd(file){
+    var path=typeof file.path==="string"?file.path:"";
+    // A host error can arrive before the previous preview has finished.
+    return requestDesignPreview(file,"psd",token,"",path,!path)
+      .then(function(image){return {image:image};},function(error){return {error:error};});
+  }
+  try{
+    // A stopped batch drains only files already being processed. Never leave
+    // an uploaded PSD unaccounted for, or start a new upload after Stop.
+    for(var i=0;i<total&&(!job.stopped||pending);i++){
+      if(!valid())return;
+      var file=files[i],kind=externalFileKind(file),name=file.name||"图片";
+      var meta={name:name,path:"",externalDrop:true};
+      progress(i,i);
+      try{
+        var prepared;
+        if(kind==="image")prepared=await prepareExternalImage(file);
+        else{
+          var image;
+          if(kind==="psd"){
+            var receipt=await (pending||readPsd(file));
+            pending=null;
+            if(!valid())return;
+            if(receipt.error)throw receipt.error;
+            image=receipt.image;
+            if(!job.stopped&&i+1<total&&externalFileKind(files[i+1])==="psd"){
+              progress(i,i+1);
+              pending=readPsd(files[i+1]);
+            }
+          }else{
+            var sourcePath=typeof file.path==="string"?file.path:"";
+            var dataURL=sourcePath?"":await blobToDataURL(file);
+            if(!valid())return;
+            image=await requestDesignPreview(file,kind,token,dataURL,sourcePath,false);
+          }
+          if(!valid())return;
+          if(image.path&&api.getSceneElements().some(function(el){return el.type==="image"&&!el.isDeleted&&el.customData&&automationPathKey(el.customData.dshSourcePath)===automationPathKey(image.path);}))
+            throw new Error("文件已在画布上");
+          var preview=await toDataURL(image.url);
+          prepared={dataURL:preview,dm:await dims2(preview,true)};
+          meta={name:image.name,path:image.path,kind:image.kind||kind,mtime:image.mtime,size:image.size,managed:image.managed};
+        }
+        if(!valid())return;
+        var el=addImageDataURL(prepared.dataURL,prepared.dm,Object.assign(meta,{importBatch:true,
+          batchIndex:inserted.length,batchTotal:total,batchColumns:columns,
+          dropClientX:total===1?px:undefined,dropClientY:total===1?py:undefined}));
+        inserted.push(el);
+      }catch(error){failures.push(name+"（"+String(error.message||error).slice(0,100)+"）");}
+    }
+    if(!valid())return;
+    // One completed import (including a stopped batch) is a single undo step.
+    if(inserted.length)api.updateScene({appState:{},commitToHistory:true});
+    var end=api.getAppState();
+    if(inserted.length&&api.scrollToContent&&start.scrollX===end.scrollX&&start.scrollY===end.scrollY&&
+       (start.zoom||{}).value===(end.zoom||{}).value&&!inserted.every(function(item){return imageInView(item,end);})&&
+       !(total===1&&Number.isFinite(px))){
+      api.scrollToContent(inserted,{fitToContent:true,fitToViewport:true,viewportZoomFactor:.76,animate:false});
+    }
+  }finally{
+    if(job===activeImport)activeImport=null;
+    if(valid())post({type:"import-finished",token:token,jobId:job.id,count:inserted.length,total:total,stopped:job.stopped,
+      ignored:ignored||0,failed:failures.length,examples:failures.slice(0,3)});
+  }
+}
+window.addEventListener("dragover",function(e){
+  // Browsers can hide FileList until the actual drop event.
+  var dt=e.dataTransfer;
+  if(transferHas(dt,"Files")||transferHas(dt,"application/x-dsh-material")||(dt&&dt.files&&Array.prototype.some.call(dt.files,isSupportedExternalFile))){
+    e.preventDefault();e.stopImmediatePropagation();dt.dropEffect="copy";
+  }
+},true);
 window.addEventListener("drop",function(e){
   var materialRaw=e.dataTransfer&&e.dataTransfer.getData("application/x-dsh-material");
   var files=e.dataTransfer&&e.dataTransfer.files?uniqueExternalFiles(Array.from(e.dataTransfer.files).filter(isSupportedExternalFile)):[];
-  if(!materialRaw&&!files.length)return;
+  if(!materialRaw&&!files.length&&!transferHas(e.dataTransfer,"Files"))return;
   e.preventDefault();e.stopImmediatePropagation();
-  var token=window.__dshSceneToken,px=e.clientX,py=e.clientY;
+  var token=window.__dshSceneToken,px=e.clientX,py=e.clientY,ignored=Math.max(0,(e.dataTransfer.files||[]).length-files.length);
   if(!api||hydrating||!token)return;
   insertChain=insertChain.catch(function(){}).then(async function(){
     if(token!==window.__dshSceneToken)return;
@@ -1517,7 +1689,7 @@ window.addEventListener("drop",function(e){
       addImageDataURL(data,dm,{name:material.name||"素材.png",path:material.path||"",size:Number(material.size||0),managed:true,dropClientX:px,dropClientY:py});
       return;
     }
-    await importCanvasFiles(files,token,px,py);
+    await importCanvasFiles(files,token,px,py,ignored);
   }).catch(function(err){if(token===window.__dshSceneToken)post({type:"error",token:token,message:"拖入文件失败: "+String(err&&err.message||err)});});
 },true);
 window.addEventListener("paste",function(e){
@@ -1673,6 +1845,36 @@ async function restoreCanvasSourceFile(file,sourcePath){
 window.addEventListener("message",function(e){
   if(e.source!==window.parent)return;
   var d=e.data||{};
+  if(d.type==="undo-removal"){
+    e.stopImmediatePropagation();
+    if(!api||hydrating||d.token!==window.__dshSceneToken||!recentRemoval||recentRemoval.id!==d.removalId)return;
+    var last=recentRemoval;
+    recentRemoval=null;
+    var undo=document.querySelector&&document.querySelector("#ex-root .undo-button-container button");
+    if(!undo||undo.disabled||removalStamp(api.getSceneElements())!==last.stamp){
+      post({type:"hint",token:d.token,message:"画布已变化，请用左下角的撤销按钮逐步恢复"});
+      return;
+    }
+    undo.click();focusArtboard();
+    setTimeout(function(){
+      if(d.token!==window.__dshSceneToken||!api||hydrating)return;
+      var visible=new Set(api.getSceneElements().filter(function(v){return !v.isDeleted;}).map(function(v){return v.id;}));
+      if(last.ids.every(function(id){return visible.has(id);}))post({type:"hint",token:d.token,message:"✓ 已恢复图片"});
+      else post({type:"hint",token:d.token,message:"请检查画布，必要时用左下角的撤销按钮恢复"});
+    },100);
+    return;
+  }
+  if(d.type==="design-preview"){
+    e.stopImmediatePropagation();
+    if(sourceReceipt&&sourceReceipt.token===d.token&&sourceReceipt.requestId===d.requestId)
+      sourceReceipt.finish(d.image,d.error);
+    return;
+  }
+  if(d.type==="stop-import"){
+    e.stopImmediatePropagation();
+    if(activeImport&&activeImport.token===d.token&&activeImport.id===d.jobId)activeImport.stopped=true;
+    return;
+  }
   if(d.type==="automation-progress"){
     e.stopImmediatePropagation();
     if(d.token&&d.token===window.__dshSceneToken)setAutomationProgress(d.items);
@@ -1718,7 +1920,7 @@ window.addEventListener("message",function(e){
     e.stopImmediatePropagation();
     if(!api||hydrating||!d.token||d.token!==window.__dshSceneToken||!Array.isArray(d.files))return;
     var chosenFiles=uniqueExternalFiles(d.files.filter(isSupportedExternalFile));
-    insertChain=insertChain.catch(function(){}).then(function(){return importCanvasFiles(chosenFiles,d.token);})
+    insertChain=insertChain.catch(function(){}).then(function(){return importCanvasFiles(chosenFiles,d.token,undefined,undefined,(d.ignored||0)+d.files.length-chosenFiles.length);})
       .catch(function(err){if(d.token===window.__dshSceneToken)post({type:"error",token:d.token,message:"导入失败 "+String(err&&err.message||err)});});
     return;
   }
@@ -1762,6 +1964,8 @@ window.addEventListener("message",function(e){
         /* 场景令牌：换场景时先取消防抖中迟到 changed 并刷新令牌，
            上一个项目的挂起 changed 即使已触发也会因 token 不匹配被父层丢弃 */
         var sceneToken=window.__dshSceneToken=(typeof d.token==="string"&&d.token)?d.token:("t"+Date.now()+"_"+Math.random().toString(36).slice(2,8));
+        if(sourceReceipt)sourceReceipt.finish(null,"已切换项目");
+        recentRemoval=null;
         if(window.__dshCancelPendingChanged)window.__dshCancelPendingChanged();
         setAutomationProgress([]);
         hydrating=true;

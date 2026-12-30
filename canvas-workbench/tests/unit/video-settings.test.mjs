@@ -147,3 +147,45 @@ test('拒绝通过目录或文件符号链接读写设置', { skip: process.plat
   assert.equal((await run(save(profile))).status, 500);
   assert.deepEqual(await readdir(outside), []);
 });
+
+test('只填接入信息即可保存，改模型重算选项，改名称保留已有自定义档位', async t => {
+  const {run} = await fixture(t);
+  const fields = {protocol:'ark', baseUrl:'https://gateway.example.com/v3', model:'doubao-seedance-2-0-fast-260128', apiKey};
+  const saved = (await run(save(fields))).data.models[0];
+  assert.deepEqual(saved.resolutions,['480p','720p']);
+  assert.equal(saved.durations.length,12);
+  assert.equal(saved.defaultDuration,5);
+  const rename = p => ({id:p.id,version:p.version,model:p.model,protocol:p.protocol,baseUrl:p.baseUrl,name:'测试'});
+  const full = (await run(save({...rename(saved), model:'doubao-seedance-2-5-261001'}))).data.models[0];
+  assert.equal(full.durations.at(-1),30);assert.equal(full.resolutions.at(-1),'4k');
+  const lite = (await run(save({...rename(full), model:'seedance-1.5-pro'}))).data.models[0];
+  assert.deepEqual(lite.resolutions,['480p','720p','1080p']);assert.equal(lite.durations.at(-1),12);
+  const custom = (await run(save(profile))).data.models.at(-1);
+  const renamed = (await run(save(rename(custom)))).data.models.at(-1);
+  assert.deepEqual(renamed.durations,[4,8]);assert.deepEqual(renamed.resolutions,profile.resolutions);
+  const unknown = (await run(save({...rename(renamed),model:'ep-abc'}))).data.models.at(-1);
+  assert.equal(unknown.capabilitySource,'fallback');
+  assert.deepEqual(unknown.durations,saved.durations);
+});
+
+test('检测结果只对本次服务、模型和密钥生效，未知网关标注通用档位',async t=>{
+  const {dir,path}=await fixture(t);
+  const fn=videoSettingsHandler({}, {testConnection:async()=>({message:'ok',capabilities:{
+    durations:[6,10],resolutions:['1080p'],defaultResolution:'1080p',defaultDuration:6,capabilitySource:'gateway'
+  }})});
+  const send=async(action,model)=>{
+    const req=Object.assign(Readable.from([Buffer.from(JSON.stringify({action,model}))]),{method:'POST',headers:{'content-type':'application/json'}});
+    const res=new EventEmitter();let data;
+    res.writeHead=status=>assert.equal(status,200);res.end=body=>{data=JSON.parse(body)};
+    await fn(req,res,{sameOriginRequest:()=>true});return data;
+  };
+  const draft={protocol:'openai',model:'custom-id',apiKey,baseUrl:'https://example.com/v1'};
+  assert.deepEqual(await send('test',draft),{ok:true,message:'ok'});
+  await assert.rejects(lstat(path),{code:'ENOENT'});
+  for(const patch of [{model:'other-id'},{apiKey:'new-demo-key'},{baseUrl:'https://example.net/v1'}])
+    assert.equal((await send('save',{...draft,...patch})).models.at(-1).capabilitySource,'fallback');
+  const entry=(await send('save',draft)).models.at(-1);
+  assert.deepEqual(entry.durations,[6,10]);assert.deepEqual(entry.resolutions,['1080p']);
+  assert.deepEqual(await readdir(dir),['video-settings.json']);
+  assert.equal((await readVideoSettings()).models.at(-1).capabilitySource,'gateway');
+});

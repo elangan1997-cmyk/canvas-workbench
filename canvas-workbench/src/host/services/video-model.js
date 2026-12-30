@@ -128,11 +128,11 @@ function localRequest(path, { signal, body, type }) {
   });
 }
 
-function validateInput(body) {
+function validateInput(body, maxSeconds = 15) {
   const { imageData, ratio, prompt, duration } = body;
-  if (!dimensions.has(ratio) || !Number.isFinite(duration) || duration < 0.5 || duration > 15 ||
+  if (!dimensions.has(ratio) || !Number.isFinite(duration) || duration < 0.5 || duration > maxSeconds ||
       typeof prompt !== 'string' || !prompt.trim() || prompt.length > 8000)
-    fail(400, '请填写提示词并选择有效画幅和 0.5 至 15 秒的时长');
+    fail(400, '请填写提示词并选择有效画幅和 0.5 至 ' + maxSeconds + ' 秒的时长');
   const input = typeof imageData === 'string' && decodeImageData(imageData);
   const shape = input && parseImageHeaderSize(input.bytes);
   if (!input || !['image/png', 'image/jpeg'].includes(input.mime) || sniffImageMime(input.bytes) !== input.mime ||
@@ -205,7 +205,7 @@ export function createVideoModelRunner({ workflow = configPath, transport = loca
     const signal = external ? AbortSignal.any([external, timeout]) : timeout;
     if (!probe && body.modelId !== undefined && body.modelId !== 'local') {
       if (body.allowRemote !== true) fail(403, '本次 API 生成需确认发送首帧和提示词，可能产生费用');
-      validateInput(body);
+      validateInput(body, 30);
       const profile = (await settings()).models.find(p => p.id === body.modelId);
       if (!profile) fail(404, '所选视频模型已删除，请重新选择');
       if (profile.version !== body.modelVersion) fail(409, '视频模型设置已变化，请核对后重新选择');

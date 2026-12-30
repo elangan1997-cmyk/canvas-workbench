@@ -1,6 +1,8 @@
 // 自 lib/index.js 机械迁移（v1.8 Phase 2），函数体逐字未改。
 import { access } from 'node:fs/promises';
 import { extname } from 'node:path';
+import { isWindows } from '../../../lib/platform.js';
+import { isWindowsDeviceName } from './paths.js';
 import { IMAGE_MIME, MAX_SOURCE_BYTES, SOURCE_EXTENSIONS, extOf } from './image-types.js';
 import { name } from '../../host/plugin-meta.js';
 
@@ -53,7 +55,7 @@ function safeImageName(value, fallbackExt = 'png') {
   const ext = extname(raw).replace(/^\./, '').toLowerCase();
   const base = (ext ? raw.slice(0, -(ext.length + 1)) : raw).replace(/[. ]+$/g, '').trim() || '画布图片';
   const finalExt = IMAGE_MIME[ext] ? ext : fallbackExt;
-  return base + '.' + finalExt;
+  return (isWindows && isWindowsDeviceName(base) ? '_' : '') + base + '.' + finalExt;
 }
 
 function normalizeTextLayerText(value) {

@@ -1,14 +1,14 @@
 // 擦除/局部编辑管线集成测试（不触网）：prepare_mask → prepare_model_input --crop-to-mask → composite_edit --crop --tone-match
 //   node tests/integration/erase-pipeline.integration.mjs
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir, homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const candidates = [process.env.DSH_TEST_PYTHON, join(homedir(), '.dsh/canvas-workbench/python-runtime/bin/python3.12'), 'python3'].filter(Boolean);
+const candidates = [process.env.DSH_TEST_PYTHON, join(homedir(), '.dsh/canvas-workbench/python-runtime', process.platform === 'win32' ? 'python.exe' : 'bin/python3.12'), 'python3', 'python'].filter(Boolean);
 const python = candidates.find((bin) => spawnSync(bin, ['-c', 'import PIL'], { stdio: 'ignore' }).status === 0);
 if (!python) { console.log('erase pipeline: SKIP（无 Pillow）'); process.exit(0); }
 
@@ -51,7 +51,7 @@ print(json.dumps({'ok': True}))
   // 2) prepare_mask（膨胀）→ prepare_model_input（按蒙版裁剪）
   run('prepare_mask.py', ['--source', 'source.png', '--mask', 'mask.png', '--output', 'prepared.png'].map((a) => a.endsWith('.png') ? join(work, a) : a));
   const prep = run('prepare_model_input.py', ['--source', join(work, 'source.png'), '--output-image', join(work, 'model.webp'), '--mask', join(work, 'prepared.png'), '--output-mask', join(work, 'model-mask.png'), '--max-side', '1024', '--crop-to-mask', '--crop-info', join(work, 'crop.json')]);
-  const crop = JSON.parse(spawnSync('cat', [join(work, 'crop.json')], { encoding: 'utf8' }).stdout);
+  const crop = JSON.parse(await readFile(join(work, 'crop.json'), 'utf8'));
   console.log('crop:', prep.stdout.trim(), '|', JSON.stringify(crop));
   assert.ok(crop.w > 0 && crop.h > 0, '应产生裁剪窗口');
   assert.ok(crop.w >= 820 && crop.h >= 160, '窗口覆盖选区');

@@ -4,7 +4,7 @@ import { isAbsolutePath, isWindows, openFolder, pickFolder, revealFile } from '.
 import { access, mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { parseQuery, readBody, respond } from '../server/http.js';
-import { expandHome, normalizeLocalPath } from '../../shared/utils/paths.js';
+import { expandHome, isWindowsDeviceName, normalizeLocalPath } from '../../shared/utils/paths.js';
 import { name } from '../plugin-meta.js';
 import { mimeOf } from '../../shared/utils/image-types.js';
 import { readCanvasProjectElements } from '../services/project-store.js';
@@ -130,6 +130,9 @@ export function register(router, h) {
       if (!isAbsolutePath(cwd) || !title || title.length > 80 || /[\\/:*?"<>|\x00-\x1f]|^\.|[. ]$/.test(title)) {
         return send(400, { ok: false, error: '请填写有效的项目名，最多 80 个字符' });
       }
+      if (isWindows && isWindowsDeviceName(title)) {
+        return send(400, { ok: false, error: '这是 Windows 保留名称，请换一个项目名' });
+      }
       const project = join(cwd, title);
       await mkdir(project);
       await mkdir(join(project, 'assets'));
@@ -245,6 +248,10 @@ export function register(router, h) {
             const projectDir = projectDirectory(body.cwd, body.project);
             const requested = String(body.name || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').trim().replace(/[. ]+$/g, '').slice(0, 80);
             if (!projectDir || !requested) throw new Error('项目名称不能为空');
+            if (isWindows && isWindowsDeviceName(requested)) {
+              respond(res, 400, { ...CORS, 'content-type': 'application/json' }, JSON.stringify({ ok: false, error: '这是 Windows 保留名称，请换一个项目名' }));
+              return;
+            }
             const info = await stat(projectDir);
             if (!info.isDirectory()) throw new Error('项目目录不存在');
             await stat(join(projectDir, 'canvas.json'));
